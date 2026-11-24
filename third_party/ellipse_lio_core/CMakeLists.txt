@@ -9,7 +9,9 @@ add_library(ellipse_lio_core STATIC
   src/EllipseLioCore.cpp
 )
 
-target_include_directories(ellipse_lio_core PUBLIC
+# SYSTEM: upstream-derived headers, kept close to upstream, so our stricter
+# warning flags (e.g. -Wshadow) are not applied to them.
+target_include_directories(ellipse_lio_core SYSTEM PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/../          # for <ikfom/...> and <ioctree/...>
 )

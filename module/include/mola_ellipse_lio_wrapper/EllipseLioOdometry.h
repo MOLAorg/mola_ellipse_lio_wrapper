@@ -22,6 +22,7 @@
 // (internal, non-installed) include dirs to their own build. The full
 // ellipse_lio_core/EllipseLioCore.h is only included from the .cpp file.
 #include <mola_kernel/GuiWidgetDescription.h>
+#include <mola_kernel/interfaces/BusyStatusProvider.h>
 #include <mola_kernel/interfaces/FrontEndBase.h>
 #include <mola_kernel/interfaces/LocalizationSourceBase.h>
 #include <mola_kernel/interfaces/MapSourceBase.h>
@@ -53,19 +54,23 @@ namespace mola
  *
  * For the interactive MOLA GUI (`mola_viz`/`mola_viz_imgui`), this class
  * additionally drives the `VizInterface` directly (like `mola::LidarOdometry`
- * and `mola::FastLio2Odometry` do), drawing the current vehicle pose, the
+ * and `mola::DlioOdometry` do), drawing the current vehicle pose, the
  * estimated trajectory and the growing local map in the 3-D scene, plus a
  * small status sub-window with EllipseLIO's own per-scan instrumentation
  * (registration iterations, mean residual, primitive-type counts, map size).
  *
  * LiDAR scans are processed on a single-thread worker pool with the
  * `POLICY_DROP_OLD` policy: fine for live use, NOT loss-free. The offline
- * CLI (`mola-ellipse-lio-cli`) achieves the loss-free guarantee by feeding
- * one scan at a time and busy-waiting on `isBusy()` before advancing.
+ * CLI (`mola-ellipse-lio-cli`) is loss-free because it replays the dataset
+ * with `mola::OfflineReplay`, which waits for `isBusy() == false` after each
+ * entry.
  *
  * \ingroup mola_ellipse_lio_wrapper_grp
  */
-class EllipseLioOdometry : public FrontEndBase, public LocalizationSourceBase, public MapSourceBase
+class EllipseLioOdometry : public FrontEndBase,
+                           public LocalizationSourceBase,
+                           public MapSourceBase,
+                           public BusyStatusProvider
 {
   DEFINE_MRPT_OBJECT(EllipseLioOdometry, mola)
 
@@ -79,11 +84,12 @@ public:
   // RawDataConsumer
   void onNewObservation(const mrpt::obs::CObservation::ConstPtr & o) override;
 
-  /** True while the LiDAR worker still has a scan queued or running.
-   * Polled by `mola-ellipse-lio-cli` to guarantee no scan is ever dropped:
-   * it feeds one observation, then waits for `isBusy()==false` before
-   * feeding the next. */
-  bool isBusy() const;
+  /** True while the LiDAR worker still has a scan queued or running. Scan
+   * data held back inside the core waiting for IMU coverage does not count.
+   * There is no onEndOfInput() flush: what the core holds back at the end is
+   * the part of the last scan after the last IMU sample, which it cannot
+   * integrate. */
+  bool isBusy() const override;
 
   /** Trajectory accumulated so far from this module's own localization
    * updates (`map` -> `lidar`, i.e. deskewed-scan-frame poses). */

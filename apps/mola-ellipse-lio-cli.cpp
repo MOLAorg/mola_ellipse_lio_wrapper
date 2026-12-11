@@ -15,10 +15,10 @@
  *
  * Structurally mirrors mola_lidar_odometry's own
  * `mola-lidar-odometry-cli.cpp` (same dataset-source helpers, same
- * CLI11 flags where they overlap, same `while (isBusy()) sleep(1ms)`
- * no-drop idiom before advancing to the next dataset entry), minus the
- * companion state-estimator machinery: EllipseLIO is a self-contained
- * tightly-coupled LiDAR-inertial estimator and needs none.
+ * CLI11 flags where they overlap, same no-drop replay with
+ * `mola::OfflineReplay`), minus the companion state-estimator machinery:
+ * EllipseLIO is a self-contained tightly-coupled LiDAR-inertial estimator
+ * and needs none.
  */
 
 #include <mola_ellipse_lio_wrapper/EllipseLioOdometry.h>
@@ -31,6 +31,7 @@
 
 #include <mola_kernel/interfaces/OfflineDatasetSource.h>
 #include <mola_kernel/pretty_print_exception.h>
+#include <mola_kernel/utils/OfflineReplay.h>
 #include <mola_yaml/yaml_helpers.h>
 #include <mrpt/core/Clock.h>
 #include <mrpt/core/exceptions.h>
@@ -42,12 +43,10 @@
 #include <mrpt/system/progress.h>
 
 #include <CLI/CLI.hpp>
-#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
 #include <string>
-#include <thread>
 
 #if defined(HAVE_MOLA_INPUT_MULRAN)
 #include <mola_input_mulran_dataset/MulranDataset.h>
@@ -423,28 +422,28 @@ int main_odometry(Cli & cli)
 
   std::cout << "\n";  // Needed for the VT100 codes below.
 
-  for (size_t i = 0; i < lastDatasetEntry; i++) {
-    const auto sf = dataset->datasetGetObservations(i);
-    ASSERT_(sf);
+  // ONE observation per entry: the point cloud, else the IMU reading.
+  const auto pick = mola::select_first_of_classes(
+    {CLASS_ID(mrpt::obs::CObservationPointCloud), CLASS_ID(mrpt::obs::CObservationIMU)});
 
-    mrpt::obs::CObservation::Ptr obs =
-      sf->getObservationByClass<mrpt::obs::CObservationPointCloud>();
-    if (!obs) obs = sf->getObservationByClass<mrpt::obs::CObservationIMU>();
-    if (!obs) continue;
+  // No-drop guarantee: each entry is only delivered once the worker is done
+  // with the previous one.
+  mola::OfflineReplay replay;
+  replay.add_source(dataset, 0, lastDatasetEntry);
+  replay.add_consumer(ellipselio.get(), pick);
 
-    if (obs->GetRuntimeClass() == CLASS_ID(mrpt::obs::CObservationPointCloud)) nLidarFed++;
-
-    ellipselio->onNewObservation(obs);
-
-    // No-drop guarantee: wait for the worker to fully drain this scan
-    // before feeding the next one (mirrors mola-lidar-odometry-cli.cpp).
-    while (ellipselio->isBusy()) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  size_t nPicked = 0;
+  replay.after_step = [&](const mola::ReplayStep & step) {
+    const auto picked = pick(*step.frame);
+    if (picked.empty()) {
+      return true;
+    }
+    if (picked.front()->GetRuntimeClass() == CLASS_ID(mrpt::obs::CObservationPointCloud)) {
+      nLidarFed++;
     }
 
-    static int cnt = 0;
-    if (cnt++ % 100 == 0) {
-      cnt = 0;
+    if (nPicked++ % 100 == 0) {
+      const size_t i = step.entry_index;
       const size_t N = (dataset->datasetSize() - 1);
       const double pc = N > 0 ? static_cast<double>(i) / static_cast<double>(N) : 1.0;
       const double tNow = mrpt::Clock::nowDouble();
@@ -458,7 +457,10 @@ int main_odometry(Cli & cli)
                      mrpt::system::formatTimeInterval(totalTime).c_str(), nLidarFed);
       std::cout.flush();
     }
-  }
+    return true;
+  };
+
+  replay.run();
 
   std::cout << "\nDone. Dataset entries processed: " << lastDatasetEntry
             << ", LiDAR scans fed: " << nLidarFed << "\n";

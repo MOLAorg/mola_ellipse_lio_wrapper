@@ -22,7 +22,12 @@
 // (internal, non-installed) include dirs to their own build. The full
 // ellipse_lio_core/EllipseLioCore.h is only included from the .cpp file.
 #include <mola_kernel/GuiWidgetDescription.h>
+#if __has_include(<mola_kernel/utils/OfflineReplay.h>)
 #include <mola_kernel/interfaces/BusyStatusProvider.h>
+/** Feature macro: mola::OfflineReplay and mola::BusyStatusProvider exist, and
+ *  EllipseLioOdometry implements the latter. */
+#define MOLA_ELLIPSE_LIO_HAS_OFFLINE_REPLAY 1
+#endif
 #include <mola_kernel/interfaces/FrontEndBase.h>
 #include <mola_kernel/interfaces/LocalizationSourceBase.h>
 #include <mola_kernel/interfaces/MapSourceBase.h>
@@ -61,16 +66,20 @@ namespace mola
  *
  * LiDAR scans are processed on a single-thread worker pool with the
  * `POLICY_DROP_OLD` policy: fine for live use, NOT loss-free. The offline
- * CLI (`mola-ellipse-lio-cli`) is loss-free because it replays the dataset
- * with `mola::OfflineReplay`, which waits for `isBusy() == false` after each
- * entry.
+ * CLI (`mola-ellipse-lio-cli`) is loss-free because it waits for
+ * `isBusy() == false` after each entry (with `mola::OfflineReplay`, when
+ * mola_kernel has it).
  *
  * \ingroup mola_ellipse_lio_wrapper_grp
  */
+#if defined(MOLA_ELLIPSE_LIO_HAS_OFFLINE_REPLAY)
 class EllipseLioOdometry : public FrontEndBase,
                            public LocalizationSourceBase,
                            public MapSourceBase,
                            public BusyStatusProvider
+#else
+class EllipseLioOdometry : public FrontEndBase, public LocalizationSourceBase, public MapSourceBase
+#endif
 {
   DEFINE_MRPT_OBJECT(EllipseLioOdometry, mola)
 
@@ -89,7 +98,11 @@ public:
    * There is no onEndOfInput() flush: what the core holds back at the end is
    * the part of the last scan after the last IMU sample, which it cannot
    * integrate. */
+#if defined(MOLA_ELLIPSE_LIO_HAS_OFFLINE_REPLAY)
   bool isBusy() const override;
+#else
+  bool isBusy() const;
+#endif
 
   /** Trajectory accumulated so far from this module's own localization
    * updates (`map` -> `lidar`, i.e. deskewed-scan-frame poses). */

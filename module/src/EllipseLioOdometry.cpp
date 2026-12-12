@@ -36,6 +36,7 @@
 #include <mrpt/viz/CSetOfObjects.h>
 #include <mrpt/viz/stock_objects.h>
 
+#include <memory>
 #include <sstream>
 
 namespace mola
@@ -189,20 +190,38 @@ void EllipseLioOdometry::onImuObservation(const mrpt::obs::CObservation::ConstPt
   }
 }
 
+namespace
+{
+/// Counts one LiDAR task while alive. Owned by the task, so it is released
+/// both when the task ends and when the worker drops it without running it.
+class TaskToken
+{
+public:
+  explicit TaskToken(std::atomic_int & n) : n_(n) { n_++; }
+  ~TaskToken() { n_--; }
+  TaskToken(const TaskToken &) = delete;
+  TaskToken & operator=(const TaskToken &) = delete;
+  TaskToken(TaskToken &&) = delete;
+  TaskToken & operator=(TaskToken &&) = delete;
+
+private:
+  std::atomic_int & n_;
+};
+}  // namespace
+
 void EllipseLioOdometry::onLidarObservation(const mrpt::obs::CObservation::ConstPtr & o)
 {
   if (!core_) return;
 
-  tasks_in_flight_++;
-  auto fut = worker_lidar_.enqueue(&EllipseLioOdometry::processLidarScan, this, o);
+  auto token = std::make_shared<TaskToken>(tasks_in_flight_);
+  auto fut = worker_lidar_.enqueue([this, o, token]() { processLidarScan(o); });
   (void)fut;
 }
 
 void EllipseLioOdometry::processLidarScan(mrpt::obs::CObservation::ConstPtr o)
 {
   // On the worker thread an exception would be lost in the discarded future:
-  // report it, and always release the in-flight count, or isBusy() would
-  // stay true forever.
+  // report it.
   try {
     processLidarScanImpl(o);
   } catch (const std::exception & e) {
@@ -210,7 +229,6 @@ void EllipseLioOdometry::processLidarScan(mrpt::obs::CObservation::ConstPtr o)
   } catch (...) {
     MRPT_LOG_ERROR("Unknown error processing a LiDAR scan");
   }
-  tasks_in_flight_--;
 }
 
 void EllipseLioOdometry::processLidarScanImpl(const mrpt::obs::CObservation::ConstPtr & o)

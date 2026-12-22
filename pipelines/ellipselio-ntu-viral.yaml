@@ -36,9 +36,10 @@ lidar_rate: ${ELLIPSELIO_LIDAR_RATE|10}
 lidar_scan_lines: ${ELLIPSELIO_SCAN_LINES|16}
 lidar_vertical_fov: ${ELLIPSELIO_VERTICAL_FOV|33.2}
 # Upstream's value in all its configurations but the one of another drone (2
-# m, config/vlp16_graco.yaml). This airframe is not in the scans: in flight
-# there are no returns between 1 and 2 m, and on the ground that cut would
-# only remove the ground around the drone.
+# m, config/vlp16_graco.yaml). Here the airframe is not in the scans (in
+# flight there are no returns between 1 and 2 m), so there is nothing to cut.
+# Chosen for that reason, not from results: the take-off is marginal for the
+# method with either value.
 lidar_min_range: ${ELLIPSELIO_MIN_RANGE|0.0}
 lidar_max_range: ${ELLIPSELIO_MAX_RANGE|100.0}
 

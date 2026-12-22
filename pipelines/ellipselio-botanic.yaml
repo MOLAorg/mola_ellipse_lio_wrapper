@@ -1,0 +1,45 @@
+# -----------------------------------------------------------------------------
+# EllipseLIO on BotanicGarden, Velodyne VLP-16 arm (+ Xsens IMU, ground
+# robot).
+#
+# Upstream's own configuration for this dataset, config/vlp16_bot.yaml.
+# Extrinsics: mola_lidar_odometry's botanicgarden.sh dataset profile,
+# upstream's up to rounding; base_link is the IMU.
+# -----------------------------------------------------------------------------
+
+# T_lidar_imu: pose of the IMU in the LiDAR frame, "x y z yaw pitch roll" (m,
+# deg).
+imu_pose_in_lidar: "-0.0579683 -0.0111914 -0.1689326 1.4488696 -0.0861871 -0.4471125"
+# T_base_lidar: pose of the LiDAR in base_link, the frame of the reported
+# trajectory.
+baselink2lidar_pose_str: "0.0584868 0.0084042 0.1689155 -1.448155 0.097462 0.444791"
+
+lidar_sensor_label: "lidar"
+imu_sensor_label: "imu"
+
+# --- EllipseLIO's own parameters (names as in upstream's config/*.yaml) ---
+
+# mapping.* (the same in all of upstream's configurations)
+map_resolution: ${ELLIPSELIO_MAP_RESOLUTION|0.1}
+pub_map_n_secs: 10
+
+# lidar.* As upstream.
+lidar_type: 2  # Velodyne; not used by this port
+lidar_rate: ${ELLIPSELIO_LIDAR_RATE|10}
+lidar_scan_lines: ${ELLIPSELIO_SCAN_LINES|16}
+lidar_vertical_fov: ${ELLIPSELIO_VERTICAL_FOV|30.0}
+lidar_min_range: ${ELLIPSELIO_MIN_RANGE|0.0}
+lidar_max_range: ${ELLIPSELIO_MAX_RANGE|100.0}
+
+# imu.* As upstream.
+imu_rate: 400
+imu_acc_noise: ${ELLIPSELIO_ACC_NOISE|0.05}
+imu_gyr_noise: ${ELLIPSELIO_GYR_NOISE|0.02}
+imu_acc_bias: 0.002
+imu_gyr_bias: 0.0004
+
+# false: the iterated update of each scan ends when it converges or at
+# upstream's 10 iterations, not when upstream's real-time budget runs out, so
+# the results do not depend on the speed and load of the CPU. Set to true for
+# live use (see README, Determinism).
+iekf_wall_clock_limit: ${ELLIPSELIO_IEKF_WALL_CLOCK_LIMIT|false}

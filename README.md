@@ -6,18 +6,17 @@ A [MOLA](https://github.com/MOLAorg/mola) wrapper around
 so EllipseLIO can be run on any MOLA-supported dataset for comparison against other
 LiDAR-odometry methods.
 
-**Status:** research wrapper, work in progress. Read the known issue below before relying
-on its results.
+**Status:** research wrapper, used for cross-method benchmarking.
 
 ## What this provides
 
-1. **`mola::EllipseLioOdometry`** — an online module loadable from a `mola-cli` YAML
+1. **`mola::EllipseLioOdometry`**: an online module loadable from a `mola-cli` YAML
    pipeline (`type: mola::EllipseLioOdometry`), publishing live localization and map
    updates so the existing MOLA GUI (`mola_viz`/`mola_viz_imgui`) draws trajectory and
    the growing map in real time, plus a status sub-window with EllipseLIO's own
    per-scan instrumentation (registration iterations, mean residual, primitive-type
    counts).
-2. **`mola-ellipse-lio-cli`** — an offline command-line tool that processes a dataset
+2. **`mola-ellipse-lio-cli`**: an offline command-line tool that processes a dataset
    scan-by-scan, waiting for each scan to finish before feeding the next, so no scan
    is ever dropped.
 
@@ -27,9 +26,10 @@ support), so the same core logic backs both the live module and the offline CLI.
 
 ## Datasets
 
-- **Oxford Spires**: via the generic `mola::Rosbag2Dataset` (package `mola_input_rosbag2`),
-  same approach as `mola_lidar_odometry`'s own Oxford Spires launch files.
-- MulRan is not wired up for this wrapper yet.
+Any ROS 1 or ROS 2 bag (`--input-rosbag1`, `--input-rosbag2`; packages `mola_input_rosbag1`
+and `mola_input_rosbag2`), with one pipeline per sensor setup, plus:
+
+- **KITTI odometry**: `--input-kitti-seq`, with a synthetic IMU (see below).
 - **LiDAR-only rawlogs** (e.g. MVSim synthetic datasets): `--input-rawlog`
   plus `--synthetic-imu`, which interleaves a constant-gravity, zero-rate IMU
   sample before each scan (the same decorator the other LIO wrappers use).
@@ -39,6 +39,30 @@ support), so the same core logic backs both the live module and the offline CLI.
   mola-ellipse-lio-cli -c pipelines/ellipselio-mvsim.yaml --synthetic-imu \
     --input-rawlog dataset.rawlog --output-tum-path out.tum
   ```
+
+EllipseLIO's parameters describe the sensors, and are never tuned here. They come from
+upstream's own configuration of the same dataset, or else from upstream's configuration of
+the same LiDAR, with the generic IMU noise of upstream's code:
+
+| pipeline `ellipselio-*.yaml` | sensors | upstream configuration |
+|---|---|---|
+| `oxford-spires` | Hesai QT64, Alphasense IMU | `qt64_spires` |
+| `newer-college` | Ouster OS1-64 (2020 collection) | `os64_ncd` |
+| `newer-college-2021` | Ouster OS0-128, Alphasense IMU | `os128_ncd` |
+| `botanic` | Velodyne VLP-16, Xsens IMU | `vlp16_bot` |
+| `botanic-livox` | Livox Avia, Xsens IMU | LiDAR of `avia_geode`, IMU of `vlp16_bot` |
+| `geode-alpha`, `-beta`, `-gamma` | VLP-16, OS1-64, Livox Avia | `vlp16_geode`, `os64_geode`, `avia_geode` |
+| `grandtour` | Hesai XT32 (undistorted clouds), STIM320 IMU | `xt32_grandtour` |
+| `hilti2022` | Hesai XT32, Alphasense IMU | LiDAR of `xt32_grandtour` |
+| `vbr` | Ouster OS0-128 (hand-held) or OS1-64 (car) | LiDAR of `os128_ncd` or `os64_ncd` |
+| `odyssey`, `mcd` | Ouster OS1-128 (MCD also OS1-64) | LiDAR of `os64_ncd`, with 128 lines |
+| `tiers` | Ouster OS0-128 | LiDAR of `os128_ncd` |
+| `ntu-viral` | Ouster OS1-16, on a drone | data sheet |
+| `conslam`, `citrusfarm` | Velodyne VLP-16 | LiDAR of `vlp16_bot` |
+| `fomo`, `kitti` | RoboSense 128, Velodyne HDL-64E | data sheet |
+
+Each file states the origin of its values. VBR and MCD were recorded with two LiDARs each: the
+header of their pipelines gives the variables to export for the second one.
 
 ## Build
 
@@ -72,11 +96,8 @@ mola-ellipse-lio-cli -c pipelines/ellipselio-oxford-spires.yaml \
   --output-tum-path ellipselio_oq01.tum
 ```
 
-See `pipelines/ellipselio-oxford-spires.yaml` for the EllipseLIO algorithm parameters
-(LiDAR-IMU extrinsics, IMU noise characterization, map/octree resolution, range gates),
-ported from upstream's own `config/qt64_spires.yaml` -- see the comments in that file
-for the two deliberate deviations (minimum range, a few extra env-var knobs) and the
-extrinsic-convention cross-check.
+The TUM output holds the pose of `base_link`, stamped as upstream stamps its odometry: at the
+first IMU sample after the last point of each scan, which is the time the pose refers to.
 
 ## Parameters (`pipelines/*.yaml`)
 
@@ -84,7 +105,10 @@ Mirrors upstream's `mapping.*`/`lidar.*`/`imu.*` YAML schema (dots replaced by
 underscores), plus the module-level `imu_pose_in_lidar` (MOLA `x y z yaw_deg pitch_deg
 roll_deg` convention), `baselink2lidar_pose_str` (pose of the LiDAR wrt `base_link`, same
 key and convention as the DLIO, Fast-LIO2 and GLIM wrappers) and
-`lidar_sensor_label`/`imu_sensor_label` regexes. The reported pose is `base_link`'s, or
+`lidar_sensor_label`/`imu_sensor_label` regexes. `ignore_point_timestamps` gives every point
+the scan time, for clouds that are already motion-compensated; `lidar_time_offset` (seconds)
+is added to every LiDAR timestamp, for clouds stamped at another instant than the one their
+per-point times count from. The reported pose is `base_link`'s, or
 the LiDAR's when `baselink2lidar_pose_str` is left at identity. See
 `third_party/ellipse_lio_core/include/ellipse_lio_core/Types.hpp`'s `Config` struct for
 the authoritative field list.
@@ -94,15 +118,18 @@ the authoritative field list.
 Upstream ends the iterated update of each scan once its wall-clock time exceeds a
 quarter of the scan period (25 ms at 10 Hz), which keeps the filter real-time on a
 multi-core CPU. The number of iterations, and so the result, then depends on the CPU
-speed and on its load: two runs of the same input differ, and on a single thread the
-limit cuts the update short on most scans of geometrically demanding sequences.
+speed and on its load.
 
-`iekf_wall_clock_limit: false` (env `ELLIPSELIO_IEKF_WALL_CLOCK_LIMIT=false` in the
-shipped pipelines) lifts it. The update is then bounded by its iteration count only,
-and two runs of the same input produce byte-identical output. This changes the results
-(more iterations per scan), and runs no longer keep up in real time on a slow CPU, so
-the default stays `true`, upstream's behavior. Use `false` for offline benchmarks and
-for perturbation or sensitivity studies.
+`iekf_wall_clock_limit: false` (env `ELLIPSELIO_IEKF_WALL_CLOCK_LIMIT`) lifts it: the update
+then ends when it converges, or at upstream's maximum of 10 iterations. The pipelines for
+offline benchmarks set it; the default of the library is `true`, upstream's behavior, which
+is also the choice for live use on a slow CPU.
+
+Upstream's parallel loops also number their results in the order in which the threads
+finish. Here those few steps are serial, or are put back in scan order (see
+`THIRD_PARTY_NOTICES.md`), so with the limit off two runs of the same input give identical
+output, whatever the number of threads (`OMP_NUM_THREADS`): that of upstream's code with one
+thread.
 
 ## Instrumentation
 
@@ -119,25 +146,19 @@ Two extra, env-gated, zero-cost-when-off debug dumps (`third_party/ellipse_lio_c
   the two can be diffed directly).
 - `MOLA_ELLIPSELIO_DEBUG_DUMP=1`: appends a fuller per-scan state line (position,
   velocity, biases, gravity, feature/rejection counts, residual mean, observability
-  scores, map size) to `debug_dump.txt`. Added while investigating the divergence
-  documented below; kept as a standing diagnostic aid for future investigation.
+  scores, map size) to `debug_dump.txt`.
 
-## Known issue: divergence on Oxford Spires (both sequences tested)
+## Known limitations
 
-**This port diverges early** (within roughly the first 15-30 s) on both
-`2024-03-13-observatory-quarter-01` and `2024-03-14-blenheim-palace-01`: the
-accelerometer bias and gravity-vector estimates run away during the iterated-EKF
-update, well before any aggressive motion occurs. Diagnostic steps taken so far: the
-extrinsic was cross-checked numerically, an adaptive-weighting ablation test was
-performed, both sequences were tried, and upstream's own `min_range: 0.0` was tried
-against our `1.0` default. No root cause has been identified yet; this is recorded as a
-known-broken item, not silently worked around.
-
-Note that until the IMU extrinsic was read from the documented
-`imu_pose_in_lidar` key, the module silently used an identity extrinsic, while
-this dataset's IMU is rotated by about -90 deg in yaw wrt the LiDAR. Both
-sequences remain to be re-checked with that fix.
-
+- **Sensitivity.** The estimate amplifies tiny differences of its input (see
+  `THIRD_PARTY_NOTICES.md`, "Equivalence with upstream"). On hard sequences a single run is
+  one draw of a wide distribution, although a reproducible one: perturb the input slightly to
+  see the spread.
+- **IMU rate.** `imu_rate` also sets the number of samples that the start-up average of
+  gravity and gyroscope bias takes (as many as one second at that rate), so it matters even
+  when it is not the actual rate of the recording.
+- **Map size.** The map is never trimmed. At the 10 million points upstream allocates, the
+  port stops processing scans, and the trajectory ends there.
 ## Notes
 
 - `ellipse_lio_core` (`third_party/ellipse_lio_core/`) is EllipseLIO's algorithm with

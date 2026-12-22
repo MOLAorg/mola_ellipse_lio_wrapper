@@ -267,6 +267,19 @@ std::shared_ptr<mola::OfflineDatasetSource> dataset_from_rawlog(
 }
 #endif
 
+/// A YAML single-quoted scalar.
+std::string yamlQuoted(const std::string & s)
+{
+  std::string out = "'";
+  for (const char c : s) {
+    out += c;
+    if (c == '\'') {
+      out += c;  // a quote is escaped by doubling it
+    }
+  }
+  return out + "'";
+}
+
 /// Turns "a,b,c" into a YAML scalar or sequence: a recording split across
 /// several bags is replayed as the single sequence it is.
 std::string bagsAsYaml(const std::string & commaSeparated)
@@ -275,11 +288,11 @@ std::string bagsAsYaml(const std::string & commaSeparated)
   mrpt::system::tokenize(commaSeparated, ",", parts);
   ASSERT_(!parts.empty());
   if (parts.size() == 1) {
-    return "'" + mrpt::system::trim(parts[0]) + "'";
+    return yamlQuoted(mrpt::system::trim(parts[0]));
   }
   std::string out;
   for (const auto & p : parts) {
-    out += "\n        - '" + mrpt::system::trim(p) + "'";
+    out += "\n        - " + yamlQuoted(mrpt::system::trim(p));
   }
   return out;
 }
@@ -421,6 +434,8 @@ std::shared_ptr<mola::OfflineDatasetSource> dataset_from_kitti(
       publish_lidar: true
       publish_image_0: false
       publish_image_1: false
+      publish_image_2: false
+      publish_image_3: false
       publish_ground_truth: true
 )"""",
     kittiSeqNumber.c_str())));

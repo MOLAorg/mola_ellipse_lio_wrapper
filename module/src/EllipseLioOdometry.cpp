@@ -99,6 +99,8 @@ void EllipseLioOdometry::initialize_frontend(const Yaml & cfg)
     baselink_pose_of_lidar_ == mrpt::poses::CPose3D::Identity() ? "lidar" : "base_link";
 
   YAML_LOAD_MEMBER_OPT(fallback_scan_period, double);
+  YAML_LOAD_MEMBER_OPT(ignore_point_timestamps, bool);
+  YAML_LOAD_MEMBER_OPT(lidar_time_offset, double);
 
   YAML_LOAD_OPT3(core_cfg_, map_resolution, double);
   YAML_LOAD_OPT3(core_cfg_, pub_map_n_secs, int);
@@ -156,7 +158,9 @@ void EllipseLioOdometry::initialize_frontend(const Yaml & cfg)
 
   MRPT_LOG_INFO_STREAM(
     "EllipseLioOdometry initialized. lidar_sensor_label='"
-    << lidar_sensor_label << "' imu_sensor_label='" << imu_sensor_label << "'");
+    << lidar_sensor_label << "' imu_sensor_label='" << imu_sensor_label
+    << "' ignore_point_timestamps=" << ignore_point_timestamps_ << " lidar_time_offset="
+    << lidar_time_offset_ << " iekf_wall_clock_limit=" << core_cfg_.iekf_wall_clock_limit);
 
   MRPT_TRY_END
 }
@@ -235,9 +239,17 @@ void EllipseLioOdometry::processLidarScanImpl(const mrpt::obs::CObservation::Con
 {
   auto pc = std::dynamic_pointer_cast<const mrpt::obs::CObservationPointCloud>(o);
   if (pc && core_) {
-    double t_beg, t_end;
-    auto cloud = toEllipseLioCloud(*pc, fallback_scan_period_, t_beg, t_end);
-    core_->addLidarScan(cloud, t_beg, t_end);
+    CloudTimeParams timeParams;
+    timeParams.ignore_point_timestamps = ignore_point_timestamps_;
+    timeParams.lidar_time_offset = lidar_time_offset_;
+    timeParams.fallback_scan_period = fallback_scan_period_;
+
+    const auto cloud = toEllipseLioCloud(*pc, timeParams);
+    if (cloud.empty()) {
+      MRPT_LOG_WARN("Skipping a LiDAR scan without valid points");
+      return;
+    }
+    core_->addLidarScan(cloud);
     for (const auto & out : core_->drainReady()) {
       publishOutput(out);
     }
@@ -246,12 +258,22 @@ void EllipseLioOdometry::processLidarScanImpl(const mrpt::obs::CObservation::Con
 
 void EllipseLioOdometry::publishOutput(const ellipse_lio_core::OdometryOutput & out)
 {
+  if (!out.pose_imu.matrix().allFinite()) {
+    if (!diverged_) {
+      MRPT_LOG_ERROR_FMT(
+        "The estimator diverged at t=%.03f: its output is no longer reported",
+        ellipse_lio_core::toSeconds(out.timestamp));
+    }
+    diverged_ = true;
+    return;
+  }
+
   // EllipseLIO estimates the IMU pose; report base_link (or the LiDAR, when
   // it is the reference frame) as the other MOLA modules do.
   const mrpt::poses::CPose3D imuPose = isometryToPose(out.pose_imu);
   const mrpt::poses::CPose3D outputPose = imuPose + imu_to_output_frame_;
 
-  const auto timestamp = mrpt::Clock::fromDouble(out.timestamp);
+  const auto timestamp = fromNanoseconds(out.timestamp);
 
   {
     auto lck = mrpt::lockHelper(trajectory_mtx_);
@@ -414,10 +436,10 @@ void EllipseLioOdometry::updateVisualizationTextLabels(const ellipse_lio_core::O
     "t=%.03f | map points: %zu | busy: %s\n"
     "kf_iter=%lld res_mean=%.04f\n"
     "planes=%lld lines=%lld balls=%lld reject=%lld",
-    out.timestamp, mapPts ? mapPts->size() : std::size_t{0}, isBusy() ? "yes" : "no",
-    static_cast<long long>(a.kf_iterations), a.res_mean, static_cast<long long>(a.num_planes),
-    static_cast<long long>(a.num_lines), static_cast<long long>(a.num_balls),
-    static_cast<long long>(a.num_reject)));
+    ellipse_lio_core::toSeconds(out.timestamp), mapPts ? mapPts->size() : std::size_t{0},
+    isBusy() ? "yes" : "no", static_cast<long long>(a.kf_iterations), a.res_mean,
+    static_cast<long long>(a.num_planes), static_cast<long long>(a.num_lines),
+    static_cast<long long>(a.num_balls), static_cast<long long>(a.num_reject)));
 }
 
 void EllipseLioOdometry::spinOnce() {}

@@ -2,6 +2,11 @@
 // mola_ellipse_lio_wrapper: original test code (not derived from EllipseLIO).
 #include <ellipse_lio_core/EllipseLioCore.h>
 #include <gtest/gtest.h>
+#include <omp.h>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 namespace
 {
@@ -12,12 +17,14 @@ using ellipse_lio_core::ImuSample;
 using ellipse_lio_core::LidarPoint;
 using ellipse_lio_core::LidarPointVector;
 using ellipse_lio_core::OdometryOutput;
+using ellipse_lio_core::TimeNs;
+using ellipse_lio_core::toSeconds;
 
 // A hollow box (floor, ceiling, four walls) centered on the sensor,
 // simulating a LiDAR inside a small room: gives the tensor-voting map
 // enough dense, multi-bin structure to build planes. Every point gets a
-// synthetic (linearly spaced) per-point relative timestamp.
-LidarPointVector makeBoxScan(double t_scan_period)
+// synthetic (linearly spaced) timestamp.
+LidarPointVector makeBoxScan(TimeNs t_beg, TimeNs t_scan_period)
 {
   LidarPointVector cloud;
   int idx = 0;
@@ -28,7 +35,7 @@ LidarPointVector makeBoxScan(double t_scan_period)
     p.y = y;
     p.z = z;
     p.intensity = 0.5f;
-    p.t_offset_sec = t_scan_period * (idx % 100) / 100.0;
+    p.t = t_beg + t_scan_period * (idx % 100) / 100;
     cloud.push_back(p);
     idx++;
   };
@@ -59,9 +66,7 @@ LidarPointVector makeBoxScan(double t_scan_period)
   return cloud;
 }
 
-}  // namespace
-
-TEST(EllipseLioCore, StationaryRunConvergesAndBuildsMap)
+Config roomConfig()
 {
   Config cfg;
   cfg.map_resolution = 0.2;
@@ -75,66 +80,117 @@ TEST(EllipseLioCore, StationaryRunConvergesAndBuildsMap)
   cfg.imu_acc_noise = 0.01;
   cfg.imu_gyr_bias = 1e-5;
   cfg.imu_acc_bias = 1e-5;
+  cfg.iekf_wall_clock_limit = false;
+  return cfg;
+}
 
-  EllipseLioCore core(cfg);
+constexpr TimeNs kImuPeriod = 5000000;     // 200 Hz
+constexpr TimeNs kScanPeriod = 100000000;  // 10 Hz
 
-  constexpr double kImuRateHz = 200.0;
-  constexpr double kScanRateHz = 10.0;
-  constexpr double kImuDt = 1.0 / kImuRateHz;
-  constexpr double kScanDt = 1.0 / kScanRateHz;
-  constexpr int kNumScans = 20;
+// Feeds `numScans` scans of the room and its IMU to a sensor that stays at rest
+// for the initialization, and then moves along x with a sinusoidal acceleration
+// of amplitude `accX`.
+std::vector<OdometryOutput> runRoom(EllipseLioCore & core, int numScans, double accX)
+{
+  constexpr double kStartMoving = 1.2;
+  constexpr double kOmega = 3.0;
 
-  double t = 0.0;
-  double t_scan = 0.0;
-  bool got_any_output = false;
+  const auto accAt = [&](TimeNs t) {
+    const double s = std::max(0.0, toSeconds(t) - kStartMoving);
+    return accX * std::sin(kOmega * s);
+  };
+  const auto posAt = [&](TimeNs t) {
+    const double s = std::max(0.0, toSeconds(t) - kStartMoving);
+    return accX * (s / kOmega - std::sin(kOmega * s) / (kOmega * kOmega));
+  };
 
-  OdometryOutput last_output;
+  std::vector<OdometryOutput> outputs;
+  const auto drain = [&]() {
+    for (auto & out : core.drainReady()) {
+      outputs.push_back(std::move(out));
+    }
+  };
 
-  for (int scan_i = 0; scan_i < kNumScans; scan_i++) {
-    const double t_scan_end = t_scan + kScanDt;
-
-    while (t <= t_scan_end + kImuDt) {
+  TimeNs t = 0;
+  for (int i = 0; i < numScans; i++) {
+    const TimeNs tScan = i * kScanPeriod;
+    for (; t <= tScan + kScanPeriod + kImuPeriod; t += kImuPeriod) {
       ImuSample s;
       s.t = t;
-      s.acc = Eigen::Vector3d(0, 0, G_m_s2);
-      s.gyro = Eigen::Vector3d::Zero();
+      s.acc = Eigen::Vector3d(accAt(t), 0, G_m_s2);
       core.addImu(s);
-      for (const auto & out : core.drainReady()) {
-        got_any_output = true;
-        last_output = out;
-      }
-      t += kImuDt;
+      drain();
     }
-
-    core.addLidarScan(makeBoxScan(kScanDt), t_scan, t_scan_end);
-    for (const auto & out : core.drainReady()) {
-      got_any_output = true;
-      last_output = out;
-      ASSERT_TRUE(out.pose_imu.matrix().allFinite());
-      ASSERT_TRUE(out.vel.allFinite());
+    auto scan = makeBoxScan(tScan, kScanPeriod);
+    for (auto & p : scan) {
+      p.x -= static_cast<float>(posAt(p.t));
     }
+    core.addLidarScan(scan);
+    drain();
+  }
+  return outputs;
+}
 
-    t_scan = t_scan_end;
+}  // namespace
+
+TEST(EllipseLioCore, StationaryRunConvergesAndBuildsMap)
+{
+  EllipseLioCore core(roomConfig());
+  const auto outputs = runRoom(core, 20, 0.0);
+
+  ASSERT_FALSE(outputs.empty());
+  for (const auto & out : outputs) {
+    ASSERT_TRUE(out.pose_imu.matrix().allFinite());
+    ASSERT_TRUE(out.vel.allFinite());
   }
 
-  EXPECT_TRUE(got_any_output) << "expected at least one OdometryOutput after " << kNumScans
-                              << " scans";
-  if (got_any_output) {
-    // Purely stationary run: position should stay close to the origin.
-    EXPECT_LT(last_output.pose_imu.translation().norm(), 2.0);
-    // Gravity magnitude should converge close to G_m_s2.
-    EXPECT_NEAR(last_output.gravity.norm(), G_m_s2, 2.0);
+  const auto & last = outputs.back();
+  EXPECT_LT(last.pose_imu.translation().norm(), 0.1);
+  EXPECT_NEAR(last.gravity.norm(), G_m_s2, 0.1);
 
-    // The rolling registration scores are means of values clamped to [1e-4, 1].
-    const auto & a = last_output.analytics;
-    for (const double score : {a.obs_score, a.vert_score, a.cov_score, a.wt_score, a.bin_score}) {
-      EXPECT_GT(score, 0.0);
-      EXPECT_LE(score, 1.0 + 1e-9);
-    }
-    EXPECT_GE(a.kf_iterations, 1);
+  // The rolling registration scores are means of values clamped to [1e-4, 1].
+  const auto & a = last.analytics;
+  for (const double score : {a.obs_score, a.vert_score, a.cov_score, a.wt_score, a.bin_score}) {
+    EXPECT_GT(score, 0.0);
+    EXPECT_LE(score, 1.0 + 1e-9);
   }
+  EXPECT_GE(a.kf_iterations, 1);
 
-  auto map = core.currentMap();
+  const auto map = core.currentMap();
   ASSERT_TRUE(static_cast<bool>(map));
   EXPECT_GT(map->size(), 0u);
+}
+
+TEST(EllipseLioCore, StampedAtTheImuSampleAfterTheScan)
+{
+  EllipseLioCore core(roomConfig());
+  const auto outputs = runRoom(core, 20, 0.0);
+  ASSERT_FALSE(outputs.empty());
+  for (const auto & out : outputs) {
+    // The IMU runs from t=0: every stamp is the time of one of its samples.
+    EXPECT_EQ(out.timestamp % kImuPeriod, 0);
+  }
+}
+
+TEST(EllipseLioCore, SameOutputWhateverTheThreads)
+{
+  const int defaultThreads = omp_get_max_threads();
+  std::vector<std::vector<OdometryOutput>> runs;
+  for (const int n : {1, 4, 7}) {
+    omp_set_num_threads(n);
+    EllipseLioCore core(roomConfig());
+    runs.push_back(runRoom(core, 30, 0.5));
+  }
+  omp_set_num_threads(defaultThreads);
+
+  ASSERT_FALSE(runs[0].empty());
+  EXPECT_GT(runs[0].back().pose_imu.translation().norm(), 0.1) << "expected some motion";
+  for (size_t r = 1; r < runs.size(); r++) {
+    ASSERT_EQ(runs[r].size(), runs[0].size());
+    for (size_t i = 0; i < runs[0].size(); i++) {
+      EXPECT_EQ(runs[r][i].timestamp, runs[0][i].timestamp);
+      EXPECT_TRUE(runs[r][i].pose_imu.matrix() == runs[0][i].pose_imu.matrix())
+        << "run " << r << ", output " << i;
+    }
+  }
 }

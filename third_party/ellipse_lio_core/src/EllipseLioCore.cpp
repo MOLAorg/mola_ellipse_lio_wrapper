@@ -53,17 +53,6 @@ EllipseLioCore::EllipseLioCore(const Config & cfg, LogFn log) : cfg_(cfg), log_(
 
   mean_score_wt_ = Eigen::ArrayXXd::Zero(100, 5);
 
-  ekfom_data_ot_ = Eigen::ArrayXXd(kMaxProcPoints, 3);
-  ekfom_data_or_ = Eigen::ArrayXXd(kMaxProcPoints, 3);
-
-  ekfom_data_w_ = Eigen::ArrayXd(kMaxProcPoints);
-  ekfom_data_h_ = Eigen::VectorXd(kMaxProcPoints);
-  ekfom_data_w_x_ = Eigen::ArrayXd(kMaxProcPoints);
-  ekfom_data_h_x_ = Eigen::MatrixXd(kMaxProcPoints, 6);
-  ekfom_data_h_x_r_ = Eigen::MatrixXd(6, kMaxProcPoints);
-  ekfom_data_h_v_ = Eigen::ArrayXd(kMaxProcPoints);
-  ekfom_data_h_x_v_ = Eigen::MatrixXd(kMaxProcPoints, 6);
-
   update_idx_.reserve(kMaxMapPoints);
   saliency_idxs_.reserve(kMaxMapPoints);
   neighbours_.reserve(kMaxMapPoints);
@@ -93,8 +82,7 @@ EllipseLioCore::EllipseLioCore(const Config & cfg, LogFn log) : cfg_(cfg), log_(
     std::make_unique<LidarProcess>(lidar_params_, static_cast<float>(map_resolution_), log_);
 
   n_means_ = Eigen::ArrayXi::Zero(lid_process_->num_bins_);
-  n_cnts_ = Eigen::ArrayXXi::Zero(kMaxProcPoints, lid_process_->num_bins_);
-  n_bins_ = Eigen::ArrayXXi::Zero(kMaxProcPoints, lid_process_->num_bins_);
+  allocateScanBuffers(kMaxProcPoints);
 
   grav_bin_pcs_ = std::vector<EllipseLioPointCloud>(lid_process_->num_bins_);
   for (auto & pc : grav_bin_pcs_) {
@@ -128,15 +116,34 @@ EllipseLioCore::EllipseLioCore(const Config & cfg, LogFn log) : cfg_(cfg), log_(
   start_time_ = omp_get_wtime();
 }
 
+void EllipseLioCore::allocateScanBuffers(int numPoints)
+{
+  // Zeroed: with no match at all in a scan, upstream's statistics read the
+  // first element all the same.
+  ekfom_data_ot_.setZero(numPoints, 3);
+  ekfom_data_or_.setZero(numPoints, 3);
+
+  ekfom_data_w_.setZero(numPoints);
+  ekfom_data_h_.setZero(numPoints);
+  ekfom_data_w_x_.setZero(numPoints);
+  ekfom_data_h_x_.setZero(numPoints, 6);
+  ekfom_data_h_x_r_.setZero(6, numPoints);
+  ekfom_data_h_v_.setZero(numPoints);
+  ekfom_data_h_x_v_.setZero(numPoints, 6);
+
+  n_cnts_.setZero(numPoints, lid_process_->num_bins_);
+  n_bins_.setZero(numPoints, lid_process_->num_bins_);
+}
+
 void EllipseLioCore::addImu(const ImuSample & s)
 {
   imu_process_->feedImu(s);
   tryProcess();
 }
 
-void EllipseLioCore::addLidarScan(const LidarPointVector & points, double t_beg, double t_end)
+void EllipseLioCore::addLidarScan(const LidarPointVector & points)
 {
-  lid_process_->feedScan(points, t_beg, t_end);
+  lid_process_->feedScan(points);
   tryProcess();
 }
 
@@ -161,7 +168,7 @@ bool EllipseLioCore::SyncPackages()
 {
   const double lidar_scan_time = 1.0 / lidar_params_.rate;
   const double inter_sync_time = omp_get_wtime() - last_sync_time_;
-  const double lidar_scan_duration = lidar_scan_time;
+  const TimeNs lidar_scan_duration = static_cast<TimeNs>(1e9 * lidar_scan_time);
 
   if (!lid_process_->lidar_has_data_ && buffer_cloud_->empty() && raw_cloud_->empty()) {
     return false;
@@ -258,7 +265,7 @@ void EllipseLioCore::SyncRawCloudWithImu()
     buffer_end_time_ = 0;
   } else {
     if (imu_end_time_ < scan_end_time_) {
-      imu_time_offset_ = scan_end_time_ - imu_end_time_;
+      imu_time_offset_ = toSeconds(scan_end_time_ - imu_end_time_);
       buffer_end_time_ = scan_end_time_;
       buffer_start_time_ = imu_end_time_;
       scan_end_time_ = imu_end_time_;
@@ -276,12 +283,11 @@ void EllipseLioCore::SyncRawCloudWithImu()
 
     const int buffer_size = static_cast<int>(buffer_cloud_->size());
 
-#pragma omp parallel for
+    // Serial, unlike upstream: keeps the order of the points deterministic.
     for (int i = 0; i < total_size; i++) {
       const EllipseLioPoint & pt =
         i < buffer_size ? buffer_cloud_->points[i] : raw_cloud_->points[i - buffer_size];
-      const double pt_time =
-        static_cast<double>(pt.time_secs) + static_cast<double>(pt.time_nsecs) * 1e-9;
+      const TimeNs pt_time = pointTime(pt);
       if (pt_time < scan_start_time_) {
         continue;
       }
@@ -325,7 +331,7 @@ void EllipseLioCore::SyncRawCloudWithImu()
   analytics_.scan_size = static_cast<int64_t>(scan_cloud_->size());
   analytics_.buffer_size = static_cast<int64_t>(buffer_cloud_->size());
   analytics_.bin_score = mean_score_wt_.col(4).mean();
-  analytics_.scan_time = scan_end_time_ - scan_start_time_;
+  analytics_.scan_time = toSeconds(scan_end_time_ - scan_start_time_);
 }
 
 void EllipseLioCore::ComputeTensorVote(int i, int j, M3F & A_j, bool first_pass)
@@ -450,29 +456,6 @@ void EllipseLioCore::TensorVotePass1(
       const int map_j = neighbours_[map_i][j];
       ComputeTensorVote(map_i, map_j, A_j, true);
       K.row(j) = A_j.reshaped(1, 9);
-
-      if (map_j >= old_map_size) {
-        continue;
-      }
-
-      const int & bin_idx_j = map_cloud_->points[map_j].bin_idx;
-      const float search_rad_j = lid_process_->search_radii_[bin_idx_j];
-      EllipseLioPoint & pt_i = map_cloud_->points[map_i];
-      EllipseLioPoint & pt_j = map_cloud_->points[map_j];
-      const float d_ij = (pt_i.getVector3fMap() - pt_j.getVector3fMap()).norm();
-
-      if (d_ij > search_rad_j) {
-        continue;
-      }
-
-      if (!(updated_pt_[map_j]++)) {
-        update_idx_[map_j] = new_neighbours_idx++;
-        new_neighbours_map_idx_[update_idx_[map_j]] = map_j;
-        new_neighbours_size_[update_idx_[map_j]] = 0;
-        new_neighbours_[update_idx_[map_j]][new_neighbours_size_[update_idx_[map_j]]++] = map_i;
-      } else if (new_neighbours_size_[update_idx_[map_j]] < kMaxNeighbours) {
-        new_neighbours_[update_idx_[map_j]][new_neighbours_size_[update_idx_[map_j]]++] = map_i;
-      }
     }
     tensors_p1_[map_i] = K.colwise().sum().reshaped(3, 3);
 
@@ -483,6 +466,40 @@ void EllipseLioCore::TensorVotePass1(
 
     tensor_i1 = tensors_p1_[map_i] / static_cast<float>(loop_cnt);
     ComputeTensorEigen(map_i, tensor_i1, true);
+  }
+
+  // Offer each new point to its older neighbors. Upstream does this inside the
+  // loop above, from several threads at once: the order, and which points an
+  // older one takes when more are offered than it accepts, depended on them.
+  for (const int map_i : added_idxs) {
+    const int max_neigh = lid_process_->max_neighbours_[map_cloud_->points[map_i].bin_idx];
+    const int loop_cnt = std::min(static_cast<int>(neighbours_[map_i].size()), max_neigh);
+
+    for (int j = 0; j < loop_cnt; j++) {
+      const int map_j = neighbours_[map_i][j];
+      if (map_j >= old_map_size) {
+        continue;
+      }
+
+      const EllipseLioPoint & pt_i = map_cloud_->points[map_i];
+      const EllipseLioPoint & pt_j = map_cloud_->points[map_j];
+      const float search_rad_j = lid_process_->search_radii_[pt_j.bin_idx];
+      const float d_ij = (pt_i.getVector3fMap() - pt_j.getVector3fMap()).norm();
+
+      if (d_ij > search_rad_j) {
+        continue;
+      }
+
+      if (!(updated_pt_[map_j]++)) {
+        update_idx_[map_j] = new_neighbours_idx++;
+        new_neighbours_map_idx_[update_idx_[map_j]] = map_j;
+        new_neighbours_size_[update_idx_[map_j]] = 0;
+      }
+      const int upd_j = update_idx_[map_j];
+      if (new_neighbours_size_[upd_j] < kMaxNeighbours) {
+        new_neighbours_[upd_j][new_neighbours_size_[upd_j]++] = map_i;
+      }
+    }
   }
 
   updated_idxs.resize(new_neighbours_idx);
@@ -684,7 +701,6 @@ void EllipseLioCore::hShareModel(
   float rng_max_scale;
 
   Eigen::Array3i cnts(3);
-  std::atomic<int> feat_cnt;
   std::atomic<int> bin_cnt;
   std::vector<std::atomic<int>> prim_cnts(3);
 
@@ -701,7 +717,6 @@ void EllipseLioCore::hShareModel(
   Eigen::Quaternionf gq;
   Eigen::Matrix4f tf_grav;
 
-  feat_cnt = 0;
   bin_cnt = 0;
   prim_cnts[0] = 0;
   prim_cnts[1] = 0;
@@ -769,13 +784,16 @@ void EllipseLioCore::hShareModel(
   start_bin_scale =
     static_cast<int>(std::floor(kMaxSearchRes / lid_process_->match_radii_.front()));
 
+  const int scan_size = static_cast<int>(scan_cloud_->size());
+  matched_.assign(scan_size, false);
+
 #pragma omp parallel for
-  for (int i = 0; i < static_cast<int>(scan_cloud_->size()); i++) {
+  for (int i = 0; i < scan_size; i++) {
     Eigen::VectorXd h_x_vec(6);
     Eigen::VectorXd::Index tran_idx, rot_idx;
     std::vector<int> N_idxs;
     std::vector<float> N_dst;
-    int sali_idx, map_i, feat_num, prim_num;
+    int map_i;
     float inc_search_rad, residual, time_score, traj_diff, curr_traj_dist, bin_scale;
 
     M3D P_skew;
@@ -840,9 +858,10 @@ void EllipseLioCore::hShareModel(
     residual = norm_vec.norm();
     norm_vec.normalize();
 
-    time_score = 1.0f / (traj_diff + 1.0f);
-    time_score *= std::fmax(1.0f - std::fabs(grav_norm.dot(norm_vec)), 1e-4f);
-    time_score = 1.0f / std::fmin(std::fmax(time_score, 1e-4f), 1.0f);
+    time_score = static_cast<float>(1.0 / (traj_diff + 1.0));
+    time_score = static_cast<float>(
+      time_score * std::fmax(1.0 - std::fabs(grav_norm.dot(norm_vec)), 1e-4));
+    time_score = static_cast<float>(1.0 / std::fmin(std::fmax(time_score, 1e-4), 1.0));
 
     P_skew = SkewSymMat(p_imu);
     a = P_skew * s.rot.conjugate() * norm_vec.cast<double>();
@@ -866,22 +885,36 @@ void EllipseLioCore::hShareModel(
     obs_idx_rot(rot_idx) = 1;
     obs_rot = obs_rot.cwiseProduct(obs_idx_rot);
 
-    feat_num = ++feat_cnt;
-    sali_idx = saliency_idxs_[map_i];
-    prim_num = ++prim_cnts[sali_idx];
-    (void)prim_num;
+    matched_[i] = true;
+    prim_cnts[saliency_idxs_[map_i]]++;
 
-    ekfom_data_ot_.row(feat_num - 1) = obs_trans;
-    ekfom_data_or_.row(feat_num - 1) = obs_rot;
-    ekfom_data_w_.row(feat_num - 1) = time_score;
+    ekfom_data_ot_.row(i) = obs_trans;
+    ekfom_data_or_.row(i) = obs_rot;
+    ekfom_data_w_.row(i) = time_score;
 
-    ekfom_data_h_v_(feat_num - 1) = -residual;
-    ekfom_data_h_x_v_.row(feat_num - 1) = h_x_vec;
+    ekfom_data_h_v_(i) = -residual;
+    ekfom_data_h_x_v_.row(i) = h_x_vec;
+  }
+
+  // Pack the rows of the matched points, in scan order. Upstream numbers them
+  // as the threads finish, so its sums change with the scheduling.
+  feat_tot = 0;
+  for (int i = 0; i < scan_size; i++) {
+    if (!matched_[i]) {
+      continue;
+    }
+    if (feat_tot != i) {
+      ekfom_data_ot_.row(feat_tot) = ekfom_data_ot_.row(i);
+      ekfom_data_or_.row(feat_tot) = ekfom_data_or_.row(i);
+      ekfom_data_w_(feat_tot) = ekfom_data_w_(i);
+      ekfom_data_h_v_(feat_tot) = ekfom_data_h_v_(i);
+      ekfom_data_h_x_v_.row(feat_tot) = ekfom_data_h_x_v_.row(i);
+    }
+    feat_tot++;
   }
 
   cnts << prim_cnts[0].load(), prim_cnts[1].load(), prim_cnts[2].load();
-  feat_tot = feat_cnt.load();
-  reject_cnt = static_cast<int>(scan_cloud_->size()) - feat_tot;
+  reject_cnt = scan_size - feat_tot;
 
   wt_min = ekfom_data_w_.head(feat_tot).minCoeff();
   wt_max = ekfom_data_w_.head(feat_tot).maxCoeff();
@@ -909,7 +942,7 @@ void EllipseLioCore::hShareModel(
   tran_obs /= tran_obs.maxCoeff();
   rot_obs /= rot_obs.maxCoeff();
 
-  obs_min = 1e4f * static_cast<float>(rot_obs.minCoeff() * tran_obs.minCoeff());
+  obs_min = static_cast<float>(1e4 * rot_obs.minCoeff() * tran_obs.minCoeff());
 
   if (ekfom_mean_cnt_ < 0) {
     mean_score_wt_.col(0) += std::fmin(std::fmax(obs_min, 1e-4), 1.0);
@@ -973,10 +1006,34 @@ void EllipseLioCore::hShareModel(
   ekfom_iter_cnt_++;
 }
 
+bool EllipseLioCore::mapHasRoomForScan()
+{
+  const size_t used = std::max(map_cloud_->size(), ioctree_.OctantSize());
+  return used + scan_cloud_->size() <= static_cast<size_t>(kMaxMapPoints);
+}
+
 void EllipseLioCore::tryProcess()
 {
-  if (!SyncPackages()) {
+  if (map_is_full_ || !SyncPackages()) {
     return;
+  }
+
+  // Upstream allocates its map for a maximum number of points and octants, and
+  // aborts the process (or writes out of bounds) beyond them:
+  if (!mapHasRoomForScan()) {
+    map_is_full_ = true;
+    if (log_) {
+      log_(
+        3, "EllipseLioCore: the map reached its capacity of " + std::to_string(kMaxMapPoints) +
+             " points: no more scans are processed");
+    }
+    return;
+  }
+
+  // The rest of a split scan is merged with the next one, so a scan may hold
+  // more points than the filter keeps of a single one:
+  if (static_cast<int>(scan_cloud_->size()) > ekfom_data_w_.size()) {
+    allocateScanBuffers(static_cast<int>(scan_cloud_->size()));
   }
 
   const double t1 = omp_get_wtime();
@@ -1045,26 +1102,29 @@ void EllipseLioCore::tryProcess()
   if (DUMP_GRAV) {
     static std::ofstream f("grav.txt");
     char buf[100];
-    std::snprintf(buf, sizeof(buf), "%.03f ", scan_end_time_);
+    std::snprintf(buf, sizeof(buf), "%.03f ", toSeconds(scan_end_time_));
     f << buf << kf_state_.state.grav << "\n";
   }
 
   static bool DEBUG_DUMP = ::getenv("MOLA_ELLIPSELIO_DEBUG_DUMP") != nullptr;
   if (DEBUG_DUMP) {
     static std::ofstream df("debug_dump.txt");
-    df << scan_end_time_ << " pos=" << kf_state_.state.pos.transpose()
+    df << toSeconds(scan_end_time_) << " pos=" << kf_state_.state.pos.transpose()
        << " vel=" << kf_state_.state.vel.transpose() << " ba=" << kf_state_.state.ba.transpose()
        << " bg=" << kf_state_.state.bg.transpose()
        << " grav=" << kf_state_.state.grav.get_vect().transpose()
        << " num_feats=" << analytics_.num_feats << " num_reject=" << analytics_.num_reject
        << " res_mean=" << analytics_.res_mean << " obs_min=" << analytics_.obs_min
        << " vert_score=" << analytics_.vert_score << " map_size=" << analytics_.map_size
+       << " oct_num=" << analytics_.oct_num
        << " mean_bin=" << mean_bin_ << " start_bin=" << start_bin_ << " kf_iter=" << ekfom_iter_cnt_
        << "\n";
   }
 
   OdometryOutput out;
-  out.timestamp = scan_end_time_;
+  // As upstream, the time of the IMU sample the estimated state belongs to
+  // (the first one after the last point of the scan), not the scan end.
+  out.timestamp = kf_state_.time;
   out.pose_imu.setIdentity();
   out.pose_imu.linear() = kf_state_.state.rot.toRotationMatrix();
   out.pose_imu.translation() = kf_state_.state.pos;

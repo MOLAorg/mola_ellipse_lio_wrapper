@@ -17,12 +17,19 @@ namespace ellipse_lio_core
 /// Standard gravity, m/s^2 (same constant EllipseLIO / Fast-LIO2 use).
 inline constexpr double G_m_s2 = 9.80665;
 
+/// Absolute time, nanoseconds since the UNIX epoch, as upstream's
+/// `rclcpp::Time`: a double cannot hold it (it resolves about 0.2 us today).
+using TimeNs = int64_t;
+
+/// A time difference in seconds, computed as `rclcpp::Duration::seconds()`.
+inline double toSeconds(TimeNs dt) { return static_cast<double>(dt) / 1e9; }
+
 /// One input LiDAR point, decoupled from any PCL type.
 struct LidarPoint
 {
   float x = 0, y = 0, z = 0;
   float intensity = 0;
-  double t_offset_sec = 0;  //!< relative to the scan's start time
+  TimeNs t = 0;  //!< absolute time of the measurement
 };
 using LidarPointVector = std::vector<LidarPoint>;
 
@@ -37,7 +44,7 @@ using XYZIPointVector = std::vector<XYZIPoint>;
 /// A single IMU sample, decoupled from any ROS message type.
 struct ImuSample
 {
-  double t = 0;                                    //!< seconds, same clock as scan timestamps
+  TimeNs t = 0;                                    //!< same clock as the LiDAR points
   Eigen::Vector3d acc = Eigen::Vector3d::Zero();   //!< m/s^2
   Eigen::Vector3d gyro = Eigen::Vector3d::Zero();  //!< rad/s
 };
@@ -164,7 +171,9 @@ struct Analytics
 /// Output of processing one LiDAR scan.
 struct OdometryOutput
 {
-  double timestamp = 0;  //!< == the scan's end time
+  /// Time of the IMU sample whose state this is: the first one after the last
+  /// point of the scan (as upstream stamps its odometry).
+  TimeNs timestamp = 0;
 
   /// world_from_imu, i.e. the pose of the IMU frame in the (arbitrary,
   /// gravity-unaligned) odometry world frame.

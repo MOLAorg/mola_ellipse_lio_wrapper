@@ -2,8 +2,8 @@
 //
 // Derived from EllipseLIO's include/imu_processing.h
 // (https://github.com/v4rl-ucy/ellipselio), MIT License, Copyright (c) 2026
-// Rowan Border and Margarita Chli. Ported: `rclcpp::Time` -> `double`
-// seconds; `sensor_msgs::msg::Imu` -> `ellipse_lio_core::ImuSample`; the ROS
+// Rowan Border and Margarita Chli. Ported: `rclcpp::Time` -> integer
+// nanoseconds; `sensor_msgs::msg::Imu` -> `ellipse_lio_core::ImuSample`; the ROS
 // subscription/callback-group machinery is replaced by a public `feedImu()`
 // entry point the caller (the MOLA module, or the offline CLI) drives
 // directly; `RCLCPP_*` logging replaced by an optional `LogFn` sink; the
@@ -64,24 +64,24 @@ public:
   /// `synced_imu_states_` (see SyncWithLidar()), and reports the filter
   /// state matched to `lidar_end_time`.
   void UndistortPointCloud(
-    EllipseLioPointCloudPtr pc, KfState * kf_state, double lidar_start_time, double lidar_end_time);
+    EllipseLioPointCloudPtr pc, KfState * kf_state, TimeNs lidar_start_time, TimeNs lidar_end_time);
 
   /// Runs the iterated-EKF LiDAR measurement update (via the h_share_model
   /// callback registered on `kf`), re-propagating every buffered IMU sample
   /// after the matched state.
-  void UpdateStatesWithLidar(KfState * kf_state, double lidar_end_time, double max_solve_time);
+  void UpdateStatesWithLidar(KfState * kf_state, TimeNs lidar_end_time, double max_solve_time);
 
   /// Thread-safe accessor for the latest publishable filter state.
   void GetKfState(KfState * kf_state) const;
 
   /// Snapshots the IMU state buffer for use by UndistortPointCloud().
-  void SyncWithLidar(double * imu_start_time, double * imu_end_time);
+  void SyncWithLidar(TimeNs * imu_start_time, TimeNs * imu_end_time);
 
   std::atomic<int> imu_counter_{0};
   bool imu_has_data_ = false;
   bool lidar_ready_ = false;
-  double imu_start_time_ = 0;
-  double imu_end_time_ = 0;
+  TimeNs imu_start_time_ = 0;
+  TimeNs imu_end_time_ = 0;
   Eigen::Matrix<double, 12, 12> q_;
 
 private:
@@ -89,7 +89,7 @@ private:
   void Process(const ImuSample & s);
   void InitImu(const ImuSample & s);
   void GetTimeMatch(
-    int * match_idx, double match_time, const boost::circular_buffer<ImuState> & imu_states);
+    int * match_idx, TimeNs match_time, const boost::circular_buffer<ImuState> & imu_states);
 
   IkfomSPtr kf_;
   KfState kf_state_, pub_kf_state_;

@@ -115,11 +115,16 @@ install(
 
 # -----------------------------------------------------------------------------
 #  Tests for the wrapper module itself (ellipse_lio_core has its own): the
-#  frame conventions, pure pose algebra whose errors are invisible in APE.
+#  frame conventions, pure pose algebra whose errors are invisible in APE, and
+#  the points and times of the converted scans.
 # -----------------------------------------------------------------------------
 if(DETECTED_ROS2 AND BUILD_TESTING AND ament_cmake_gtest_FOUND)
   ament_add_gtest(test_frame_conventions module/test/test_frame_conventions.cpp)
   target_link_libraries(test_frame_conventions ${PROJECT_NAME} ellipse_lio_core)
+
+  ament_add_gtest(test_adapters module/test/test_adapters.cpp)
+  target_link_libraries(test_adapters ${PROJECT_NAME} ellipse_lio_core)
+  target_include_directories(test_adapters PRIVATE module/src)
 endif()
 
 # -----------------------------------------------------------------------------
@@ -128,6 +133,8 @@ endif()
 find_package(mola_input_mulran_dataset) # optional
 find_package(mola_input_rawlog) # optional
 find_package(mola_input_rosbag2) # optional
+find_package(mola_input_rosbag1) # optional
+find_package(mola_input_kitti_dataset) # optional
 
 mola_add_executable(
   TARGET  mola-ellipse-lio-cli
@@ -165,6 +172,22 @@ if(mola_input_rosbag2_FOUND)
   target_compile_definitions(mola-ellipse-lio-cli PRIVATE HAVE_MOLA_INPUT_ROSBAG2)
 else()
   message(STATUS "mola-ellipse-lio-cli: With rosbag2 = NO")
+endif()
+
+if(mola_input_rosbag1_FOUND)
+  message(STATUS "mola-ellipse-lio-cli: With rosbag1 = YES")
+  target_link_libraries(mola-ellipse-lio-cli mola::mola_input_rosbag1)
+  target_compile_definitions(mola-ellipse-lio-cli PRIVATE HAVE_MOLA_INPUT_ROSBAG1)
+else()
+  message(STATUS "mola-ellipse-lio-cli: With rosbag1 = NO")
+endif()
+
+if(mola_input_kitti_dataset_FOUND)
+  message(STATUS "mola-ellipse-lio-cli: With KITTI = YES")
+  target_link_libraries(mola-ellipse-lio-cli mola::mola_input_kitti_dataset)
+  target_compile_definitions(mola-ellipse-lio-cli PRIVATE HAVE_MOLA_INPUT_KITTI)
+else()
+  message(STATUS "mola-ellipse-lio-cli: With KITTI = NO")
 endif()
 
 # -----------------------------------------------------------------------------

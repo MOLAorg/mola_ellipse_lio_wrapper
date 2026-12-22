@@ -35,13 +35,31 @@
 
 namespace mola
 {
+/// How to obtain the time of each LiDAR point.
+struct CloudTimeParams
+{
+  /// All the points take the scan time: for clouds that are already
+  /// motion-compensated, or that were taken at one instant.
+  bool ignore_point_timestamps = false;
+
+  /// Added to the timestamp of every LiDAR observation, seconds.
+  double lidar_time_offset = 0.0;
+
+  /// Scan duration used to synthesize the point times when the cloud has none.
+  double fallback_scan_period = 0.1;
+};
+
 /** See the .cpp file for the full documentation of the conversion logic.
  * Unlike Fast-LIO2's adapter, this one does NOT apply a minimum-range cut:
  * EllipseLIO's own LidarProcess performs range filtering internally
  * (`Config::lidar_min_range`/`lidar_max_range`), exactly as upstream does. */
 ellipse_lio_core::LidarPointVector toEllipseLioCloud(
-  const mrpt::obs::CObservationPointCloud & obs, double fallback_scan_period, double & t_beg,
-  double & t_end);
+  const mrpt::obs::CObservationPointCloud & obs, const CloudTimeParams & params);
+
+/// MRPT times (100 ns ticks since 1601) from and to nanoseconds since the UNIX
+/// epoch, exact.
+ellipse_lio_core::TimeNs toNanoseconds(const mrpt::Clock::time_point & t);
+mrpt::Clock::time_point fromNanoseconds(ellipse_lio_core::TimeNs ns);
 
 ellipse_lio_core::ImuSample toEllipseLioImu(const mrpt::obs::CObservationIMU & obs);
 

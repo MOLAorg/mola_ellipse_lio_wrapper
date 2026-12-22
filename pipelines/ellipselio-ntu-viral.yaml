@@ -1,0 +1,59 @@
+# -----------------------------------------------------------------------------
+# EllipseLIO on NTU VIRAL (a drone: horizontal Ouster OS1-16 + VectorNav VN100
+# IMU).
+#
+# Upstream has no configuration for this dataset. Only the horizontal LiDAR is
+# used. Extrinsics: the dataset's lidar_horz.yaml; base_link is that of
+# mola_lidar_odometry's ntu-viral.sh profile (the z-down body turned 180 deg
+# in pitch), the frame in which the evaluation places the prism.
+# -----------------------------------------------------------------------------
+
+# T_lidar_imu: pose of the IMU in the LiDAR frame, "x y z yaw pitch roll" (m,
+# deg).
+imu_pose_in_lidar: "0.050 0 -0.055 0 0 0"
+# T_base_lidar: pose of the LiDAR in base_link, the frame of the reported
+# trajectory.
+baselink2lidar_pose_str: "0.050 0 -0.055 0 180 0"
+
+lidar_sensor_label: "lidar"
+imu_sensor_label: "imu"
+
+# The driver stamps each cloud when it publishes it, about 0.11 s after the
+# sweep start, from which the per-point times count: this moves the stamps to
+# the sweep start.
+lidar_time_offset: ${MOLA_LIDAR_TIME_OFFSET|-0.110}
+
+# --- EllipseLIO's own parameters (names as in upstream's config/*.yaml) ---
+
+# mapping.* (the same in all of upstream's configurations)
+map_resolution: ${ELLIPSELIO_MAP_RESOLUTION|0.1}
+pub_map_n_secs: 10
+
+# lidar.* 16 lines over 33.2 deg, the data sheet of this unit (the clouds span
+# -16.3 to 16.6 deg).
+lidar_type: 3  # Ouster; not used by this port
+lidar_rate: ${ELLIPSELIO_LIDAR_RATE|10}
+lidar_scan_lines: ${ELLIPSELIO_SCAN_LINES|16}
+lidar_vertical_fov: ${ELLIPSELIO_VERTICAL_FOV|33.2}
+# Upstream's value in all its configurations but the one of another drone (2
+# m, config/vlp16_graco.yaml). Here the airframe is not in the scans (in
+# flight there are no returns between 1 and 2 m), so there is nothing to cut.
+# Chosen for that reason, not from results: the take-off is marginal for the
+# method with either value.
+lidar_min_range: ${ELLIPSELIO_MIN_RANGE|0.0}
+lidar_max_range: ${ELLIPSELIO_MAX_RANGE|100.0}
+
+# imu.* No upstream configuration for this dataset: the generic values of
+# upstream's code, which its GrandTour (VLP-16, Mid-360) configurations also
+# use.
+imu_rate: 385
+imu_acc_noise: ${ELLIPSELIO_ACC_NOISE|0.1}
+imu_gyr_noise: ${ELLIPSELIO_GYR_NOISE|0.1}
+imu_acc_bias: 0.0001
+imu_gyr_bias: 0.0001
+
+# false: the iterated update of each scan ends when it converges or at
+# upstream's 10 iterations, not when upstream's real-time budget runs out, so
+# the results do not depend on the speed and load of the CPU. Set to true for
+# live use (see README, Determinism).
+iekf_wall_clock_limit: ${ELLIPSELIO_IEKF_WALL_CLOCK_LIMIT|false}

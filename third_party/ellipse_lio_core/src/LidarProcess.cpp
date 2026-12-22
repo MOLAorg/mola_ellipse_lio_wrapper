@@ -28,8 +28,8 @@ LidarProcess::LidarProcess(LidarParams params, float map_resolution, LogFn log)
   bin_octrees_ = std::vector<iOctree::Octree>(num_bins_);
   bin_idxs_ = std::vector<std::vector<int>>(num_bins_, std::vector<int>(kMaxScanPoints));
   bin_pcs_ = std::vector<EllipseLioPointCloud>(num_bins_);
-  bin_min_times_ = std::vector<double>(num_bins_, 0.0);
-  bin_max_times_ = std::vector<double>(num_bins_, 0.0);
+  bin_min_times_ = std::vector<TimeNs>(num_bins_, 0);
+  bin_max_times_ = std::vector<TimeNs>(num_bins_, 0);
 
   std::fill(bin_sizes_.begin(), bin_sizes_.end(), 0);
 
@@ -50,20 +50,19 @@ LidarProcess::LidarProcess(LidarParams params, float map_resolution, LogFn log)
     float octree_res, search_rad, bucket_size, scan_line_sep, match_rad;
 
     scan_line_sep = (i + 1) * scan_res_;
-    scan_line_sep = std::floor(scan_line_sep * 100.0f) / 100.0f;
+    scan_line_sep = static_cast<float>(std::floor(scan_line_sep * 100.0) / 100.0);
     scan_line_sep = std::fmax(scan_line_sep, static_cast<float>(kMinBinRes));
 
     octree_res = (i + 1) * scan_res_;
-    octree_res = std::floor(octree_res * 100.0f) / 100.0f;
+    octree_res = static_cast<float>(std::floor(octree_res * 100.0) / 100.0);
     octree_res = std::fmax(octree_res, static_cast<float>(kMinBinRes));
 
-    match_rad = std::fmin(std::fmax(10.0f * octree_res, static_cast<float>(kMinSearchRes)), 10.0f);
-    search_rad = std::fmin(
-      std::fmax(10.0f * octree_res, static_cast<float>(kMinSearchRes)),
-      static_cast<float>(kMaxSearchRes));
+    match_rad = static_cast<float>(std::fmin(std::fmax(10.0 * octree_res, kMinSearchRes), 10.0));
+    search_rad =
+      static_cast<float>(std::fmin(std::fmax(10.0 * octree_res, kMinSearchRes), kMaxSearchRes));
 
     bucket_size = kMaxNeighbours * std::pow(map_resolution, 2);
-    bucket_size /= static_cast<float>(kPi) * std::pow(search_rad, 2);
+    bucket_size /= kPi * std::pow(search_rad, 2);
     bucket_size = std::fmin(std::ceil(bucket_size), static_cast<float>(kMinNeighbours));
 
     bucket_sizes_[i] = static_cast<int>(bucket_size);
@@ -79,14 +78,15 @@ LidarProcess::LidarProcess(LidarParams params, float map_resolution, LogFn log)
   }
 }
 
-void LidarProcess::ConvertScan(const LidarPointVector & points, double t_beg)
+void LidarProcess::ConvertScan(const LidarPointVector & points)
 {
-  std::atomic<int> rej_points = 0;
+  int rej_points = 0;
   const int num_points = std::min(static_cast<int>(points.size()), kMaxScanPoints);
 
   std::fill(bin_sizes_.begin(), bin_sizes_.end(), 0);
 
-#pragma omp parallel for
+  // Serial, unlike upstream: the order of the points inside a bin decides
+  // which ones the octree filter keeps, so it must not depend on the threads.
   for (int i = 0; i < num_points; i++) {
     const LidarPoint & sp = points[i];
     EllipseLioPoint & dp = process_pc_->points[i];
@@ -96,9 +96,8 @@ void LidarProcess::ConvertScan(const LidarPointVector & points, double t_beg)
     dp.z = sp.z;
     dp.intensity = sp.intensity;
 
-    const double pt_time = t_beg + sp.t_offset_sec;
-    dp.time_secs = static_cast<uint32_t>(std::floor(pt_time));
-    dp.time_nsecs = static_cast<uint32_t>(std::llround((pt_time - std::floor(pt_time)) * 1e9));
+    dp.time_secs = static_cast<uint32_t>(sp.t / 1000000000);
+    dp.time_nsecs = static_cast<uint32_t>(sp.t % 1000000000);
 
     const float range = std::sqrt(dp.x * dp.x + dp.y * dp.y + dp.z * dp.z);
 
@@ -114,7 +113,7 @@ void LidarProcess::ConvertScan(const LidarPointVector & points, double t_beg)
     bin_idxs_[bin_idx][bin_sizes_[bin_idx]++] = i;
   }
 
-  const int proc_points = num_points - rej_points.load();
+  const int proc_points = num_points - rej_points;
 
   float mean_bin = 0, mean_num = 0;
   for (int i = 0; i < num_bins_; i++) {
@@ -129,21 +128,26 @@ void LidarProcess::ConvertScan(const LidarPointVector & points, double t_beg)
   start_bin_ = std::min(mean_bin_, static_cast<int>(kMaxStartBin));
 }
 
-void LidarProcess::feedScan(const LidarPointVector & points, double t_beg, double t_end)
+void LidarProcess::feedScan(const LidarPointVector & points)
 {
   lidar_counter_++;
 
   lidar_time_offset_ = 0.0;
-  if (t_end < lidar_end_time_) {
-    lidar_time_offset_ = lidar_end_time_ - t_end;
-    if (log_) {
-      log_(2, "LidarProcess: WARNING: Lidar time offset detected!");
+  if (!points.empty()) {
+    const auto last = std::max_element(
+      points.begin(), points.end(),
+      [](const LidarPoint & a, const LidarPoint & b) { return a.t < b.t; });
+    if (last->t < lidar_end_time_) {
+      lidar_time_offset_ = toSeconds(lidar_end_time_ - last->t);
+      if (log_) {
+        log_(2, "LidarProcess: WARNING: Lidar time offset detected!");
+      }
     }
   }
 
   std::lock_guard<std::mutex> lck(lidar_mutex_);
 
-  ConvertScan(points, t_beg);
+  ConvertScan(points);
 
   int end_bin = num_bins_;
   int prev_start_bin = -1;
@@ -235,7 +239,7 @@ void LidarProcess::ClearPointCloud()
 }
 
 bool LidarProcess::GetPointCloud(
-  EllipseLioPointCloudPtr pc, double * start_time, double * end_time,
+  EllipseLioPointCloudPtr pc, TimeNs * start_time, TimeNs * end_time,
   Eigen::ArrayXi * bin_pcs_sizes, int * start_bin, int * mean_bin)
 {
   if (!lidar_has_data_) {
@@ -259,15 +263,11 @@ bool LidarProcess::GetPointCloud(
 
 void LidarProcess::SetMinMaxTime(int bin_idx)
 {
-  const auto pointTime = [](const EllipseLioPoint & p) -> double {
-    return static_cast<double>(p.time_secs) + static_cast<double>(p.time_nsecs) * 1e-9;
-  };
-
-  double t1 = pointTime(bin_pcs_[bin_idx].points[0]);
+  const TimeNs t1 = pointTime(bin_pcs_[bin_idx].points[0]);
   bin_min_times_[bin_idx] = t1;
   bin_max_times_[bin_idx] = t1;
   for (size_t i = 1; i < bin_pcs_[bin_idx].size(); i++) {
-    const double t2 = pointTime(bin_pcs_[bin_idx].points[i]);
+    const TimeNs t2 = pointTime(bin_pcs_[bin_idx].points[i]);
     bin_min_times_[bin_idx] = std::min(bin_min_times_[bin_idx], t2);
     bin_max_times_[bin_idx] = std::max(bin_max_times_[bin_idx], t2);
   }

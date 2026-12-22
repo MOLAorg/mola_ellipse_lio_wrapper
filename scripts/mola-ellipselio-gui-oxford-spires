@@ -104,6 +104,10 @@ def main() -> None:
         die(f"Launch file not found: '{launch_yaml}'")
 
     env = os.environ.copy()
+
+    # The replay is in real time here, unlike in the offline CLI: keep upstream's
+    # time budget for the update of each scan.
+    env.setdefault("ELLIPSELIO_IEKF_WALL_CLOCK_LIMIT", "true")
     # Set every slot (not just the ones we have parts for): otherwise a
     # OXFORD_SPIRES_BAG_N the user left exported from a previous run would
     # leak through os.environ.copy() and get appended as a stale extra part.

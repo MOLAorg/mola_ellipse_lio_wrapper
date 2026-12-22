@@ -65,7 +65,7 @@ void ImuProcess::Process(const ImuSample & s)
     acc_avr *= 0.5 * kGravityMetersPerSecondSquared / mean_acc_.norm();
   }
 
-  dt = s.t - kf_state_.time;
+  dt = toSeconds(s.t - kf_state_.time);
 
   in.acc = acc_avr;
   in.gyro = gyr_avr;
@@ -124,7 +124,7 @@ void ImuProcess::InitImu(const ImuSample & s)
   }
 }
 
-void ImuProcess::SyncWithLidar(double * imu_start_time, double * imu_end_time)
+void ImuProcess::SyncWithLidar(TimeNs * imu_start_time, TimeNs * imu_end_time)
 {
   std::lock_guard<std::mutex> lck(imu_mutex_);
   synced_imu_states_ = imu_states_;
@@ -133,12 +133,12 @@ void ImuProcess::SyncWithLidar(double * imu_start_time, double * imu_end_time)
 }
 
 void ImuProcess::GetTimeMatch(
-  int * match_idx, double match_time, const boost::circular_buffer<ImuState> & imu_states)
+  int * match_idx, TimeNs match_time, const boost::circular_buffer<ImuState> & imu_states)
 {
   double time_diff;
   bool match_flag = false;
 
-  time_diff = match_time - imu_states.front().state.time;
+  time_diff = toSeconds(match_time - imu_states.front().state.time);
   *match_idx = static_cast<int>(std::floor(time_diff * params_.rate));
   *match_idx = std::max(*match_idx, 0);
   *match_idx = std::min(*match_idx, static_cast<int>(imu_states.size()) - 1);
@@ -161,7 +161,7 @@ void ImuProcess::GetTimeMatch(
 }
 
 void ImuProcess::UndistortPointCloud(
-  EllipseLioPointCloudPtr pc, KfState * kf_state, double lidar_start_time, double lidar_end_time)
+  EllipseLioPointCloudPtr pc, KfState * kf_state, TimeNs lidar_start_time, TimeNs lidar_end_time)
 {
   (void)lidar_start_time;
   int match_idx;
@@ -181,8 +181,7 @@ void ImuProcess::UndistortPointCloud(
     int head_idx, tail_idx;
     Eigen::Isometry3d T_world_imu_p, T_imu_e_imu_p;
 
-    const double pt_time = static_cast<double>(pc->points[i].time_secs) +
-                           static_cast<double>(pc->points[i].time_nsecs) * 1e-9;
+    const TimeNs pt_time = pointTime(pc->points[i]);
 
     GetTimeMatch(&tail_idx, pt_time, synced_imu_states_);
     head_idx = std::max(tail_idx - 1, 0);
@@ -193,7 +192,7 @@ void ImuProcess::UndistortPointCloud(
     V3D acc_avr = synced_imu_states_[tail_idx].acc_avr;
     V3D gyr_avr = synced_imu_states_[tail_idx].gyr_avr;
 
-    double dt = pt_time - synced_imu_states_[head_idx].state.time;
+    double dt = toSeconds(pt_time - synced_imu_states_[head_idx].state.time);
 
     T_world_imu_p.linear() = R_imu * Exp(gyr_avr, dt);
     T_world_imu_p.translation() = pos_imu + vel_imu * dt + 0.5 * acc_avr * dt * dt;
@@ -206,7 +205,7 @@ void ImuProcess::UndistortPointCloud(
 }
 
 void ImuProcess::UpdateStatesWithLidar(
-  KfState * kf_state, double lidar_end_time, double max_solve_time)
+  KfState * kf_state, TimeNs lidar_end_time, double max_solve_time)
 {
   int match_idx;
   IkfomSPtr kf(new Ikfom());
@@ -247,7 +246,7 @@ void ImuProcess::UpdateStatesWithLidar(
     acc_avr = 0.5 * (imu_states_[tail_idx].acc + imu_states_[head_idx].acc);
     acc_avr *= kGravityMetersPerSecondSquared / mean_acc_.norm();
 
-    dt = imu_states_[tail_idx].state.time - imu_states_[head_idx].state.time;
+    dt = toSeconds(imu_states_[tail_idx].state.time - imu_states_[head_idx].state.time);
 
     in.acc = acc_avr;
     in.gyro = gyr_avr;

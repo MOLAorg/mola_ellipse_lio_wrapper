@@ -161,12 +161,23 @@ private:
   /// constant angular velocity across this many seconds per scan).
   double fallback_scan_period_ = 0.1;
 
+  /// Every point takes the scan time (no de-skew): for clouds that are already
+  /// motion-compensated, or that carry no usable point times.
+  bool ignore_point_timestamps_ = false;
+
+  /// Added to every LiDAR timestamp, seconds: for clouds stamped at another
+  /// instant than the one their per-point times count from.
+  double lidar_time_offset_ = 0.0;
+
   ellipse_lio_core::Config core_cfg_;
   std::unique_ptr<ellipse_lio_core::EllipseLioCore> core_;
 
   mrpt::WorkerThreadsPool worker_lidar_{
     1, mrpt::WorkerThreadsPool::POLICY_DROP_OLD, "ellipselio_lidar"};
   std::atomic_int tasks_in_flight_{0};
+
+  /// The filter diverged: its output is not finite and is no longer reported.
+  bool diverged_ = false;
 
   mutable std::mutex trajectory_mtx_;
   mrpt::poses::CPose3DInterpolator trajectory_;

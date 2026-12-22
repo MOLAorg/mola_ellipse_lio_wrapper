@@ -1,0 +1,51 @@
+# -----------------------------------------------------------------------------
+# EllipseLIO on KITTI odometry (Velodyne HDL-64E, no IMU).
+#
+# NOT a LIO test: KITTI has no IMU stream, and the CLI interleaves one
+# synthetic, stationary, level IMU reading before each scan, as the other LIO
+# wrappers do. Upstream has no configuration for this dataset.
+# -----------------------------------------------------------------------------
+
+# T_lidar_imu: pose of the IMU in the LiDAR frame, "x y z yaw pitch roll" (m,
+# deg). The synthetic IMU carries no mounting information.
+imu_pose_in_lidar: "0 0 0 0 0 0"
+# T_base_lidar: pose of the LiDAR in base_link, the frame of the reported
+# trajectory.
+baselink2lidar_pose_str: "0 0 0 0 0 0"
+
+lidar_sensor_label: "lidar"
+imu_sensor_label: "imu"
+
+# These clouds are already motion-compensated and carry no point times.
+ignore_point_timestamps: true
+
+# --- EllipseLIO's own parameters (names as in upstream's config/*.yaml) ---
+
+# mapping.* (the same in all of upstream's configurations)
+map_resolution: ${ELLIPSELIO_MAP_RESOLUTION|0.1}
+pub_map_n_secs: 10
+
+# lidar.* 64 lines over 26.8 deg, the data sheet.
+lidar_type: 2  # Velodyne; not used by this port
+lidar_rate: ${ELLIPSELIO_LIDAR_RATE|10}
+lidar_scan_lines: ${ELLIPSELIO_SCAN_LINES|64}
+lidar_vertical_fov: ${ELLIPSELIO_VERTICAL_FOV|26.8}
+# Upstream's value in all its configurations but the one of a drone.
+lidar_min_range: ${ELLIPSELIO_MIN_RANGE|0.0}
+lidar_max_range: ${ELLIPSELIO_MAX_RANGE|100.0}
+
+# imu.* No upstream configuration for this dataset: the generic values of
+# upstream's code, which its GrandTour (VLP-16, Mid-360) configurations also
+# use.
+# Rate: One synthetic reading per scan.
+imu_rate: 10
+imu_acc_noise: ${ELLIPSELIO_ACC_NOISE|0.1}
+imu_gyr_noise: ${ELLIPSELIO_GYR_NOISE|0.1}
+imu_acc_bias: 0.0001
+imu_gyr_bias: 0.0001
+
+# false: the iterated update of each scan ends when it converges or at
+# upstream's 10 iterations, not when upstream's real-time budget runs out, so
+# the results do not depend on the speed and load of the CPU. Set to true for
+# live use (see README, Determinism).
+iekf_wall_clock_limit: ${ELLIPSELIO_IEKF_WALL_CLOCK_LIMIT|false}

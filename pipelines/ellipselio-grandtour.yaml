@@ -1,0 +1,54 @@
+# -----------------------------------------------------------------------------
+# EllipseLIO on GrandTour (Hesai XT32, undistorted clouds; STIM320 or
+# ADIS16475 IMU; legged robot).
+#
+# Upstream's own configuration for this dataset, config/xt32_grandtour.yaml.
+# Extrinsics: the dataset's /tf_static, as in the other LIO wrappers; the
+# harness exports GRANDTOUR_IMU_POSE_IN_LIDAR for the IMU that the dataset
+# profile selected (the STIM320 value equals upstream's up to rounding).
+# base_link is the robot's base.
+# -----------------------------------------------------------------------------
+
+# T_lidar_imu: pose of the IMU in the LiDAR frame, "x y z yaw pitch roll" (m,
+# deg).
+imu_pose_in_lidar: ${GRANDTOUR_IMU_POSE_IN_LIDAR|-0.025834 0.109043 -0.091543 0.753505 -0.281543 -0.144080}
+# T_base_lidar: pose of the LiDAR in base_link, the frame of the reported
+# trajectory.
+baselink2lidar_pose_str: "0.378927 0.006448 0.293116 89.636850 -0.671173 0.042510"
+
+lidar_sensor_label: "lidar"
+imu_sensor_label: "imu"
+
+# The dataset already motion-compensated these clouds but kept the per-point
+# times: de-skewing them again would count the motion twice. Set to false for
+# the raw clouds.
+ignore_point_timestamps: ${GRANDTOUR_IGNORE_POINT_TIMESTAMPS|true}
+
+# --- EllipseLIO's own parameters (names as in upstream's config/*.yaml) ---
+
+# mapping.* (the same in all of upstream's configurations)
+map_resolution: ${ELLIPSELIO_MAP_RESOLUTION|0.1}
+pub_map_n_secs: 10
+
+# lidar.* As upstream, although the sensor has 32 channels over 31 deg.
+lidar_type: 4  # Hesai; not used by this port
+lidar_rate: ${ELLIPSELIO_LIDAR_RATE|10}
+lidar_scan_lines: ${ELLIPSELIO_SCAN_LINES|64}
+lidar_vertical_fov: ${ELLIPSELIO_VERTICAL_FOV|40.0}
+lidar_min_range: ${ELLIPSELIO_MIN_RANGE|0.0}
+lidar_max_range: ${ELLIPSELIO_MAX_RANGE|100.0}
+
+# imu.* As upstream.
+# Rate: As upstream, for the STIM320: the number of samples of the IMU buffer
+# and of the start-up average.
+imu_rate: 500
+imu_acc_noise: ${ELLIPSELIO_ACC_NOISE|1.0}
+imu_gyr_noise: ${ELLIPSELIO_GYR_NOISE|0.1}
+imu_acc_bias: 0.01
+imu_gyr_bias: 0.001
+
+# false: the iterated update of each scan ends when it converges or at
+# upstream's 10 iterations, not when upstream's real-time budget runs out, so
+# the results do not depend on the speed and load of the CPU. Set to true for
+# live use (see README, Determinism).
+iekf_wall_clock_limit: ${ELLIPSELIO_IEKF_WALL_CLOCK_LIMIT|false}

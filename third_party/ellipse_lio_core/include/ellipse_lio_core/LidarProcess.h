@@ -11,7 +11,7 @@
 // `PointCloud2` to parse. The Hesai decoding path is preserved in spirit:
 // upstream's `SetPoint(HesaiPoint, ...)` used the point's own absolute
 // timestamp field, ignoring the message-header-based time entirely, which is
-// exactly what `feedScan()`'s `t_beg + t_offset_sec` reconstructs. The
+// exactly what `LidarPoint::t` holds. The
 // range-binning and per-bin octree-indexing logic (the adaptive-filtering
 // contribution this method is being studied for) is UNCHANGED. See
 // THIRD_PARTY_NOTICES.md.
@@ -54,17 +54,15 @@ public:
 
   void ClearPointCloud();
 
-  /// Feeds one already-decoded LiDAR scan. `points` are in LiDAR body frame,
-  /// `t_offset_sec` relative to `t_beg` (scan start, absolute seconds);
-  /// `t_end` is the scan's absolute end time. Performs the same
-  /// range-binning / octree-indexing upstream's `Process()` did.
-  void feedScan(const LidarPointVector & points, double t_beg, double t_end);
+  /// Feeds one already-decoded LiDAR scan, in the LiDAR body frame. Performs
+  /// the same range-binning / octree-indexing upstream's `Process()` did.
+  void feedScan(const LidarPointVector & points);
 
   /// Retrieves the processed point cloud and temporal/spatial metadata
   /// accumulated since the last call; returns false if no new scan data is
   /// available.
   bool GetPointCloud(
-    EllipseLioPointCloudPtr pc, double * start_time, double * end_time,
+    EllipseLioPointCloudPtr pc, TimeNs * start_time, TimeNs * end_time,
     Eigen::ArrayXi * bin_pcs_sizes, int * start_bin, int * mean_bin);
 
   int num_bins_ = 0;
@@ -79,8 +77,8 @@ public:
   /// glitch), seconds; kept for the analytics dump only -- see the file
   /// comment on why it no longer corrects per-point times for Hesai.
   double lidar_time_offset_ = 0;
-  double lidar_start_time_ = 0;
-  double lidar_end_time_ = 0;
+  TimeNs lidar_start_time_ = 0;
+  TimeNs lidar_end_time_ = 0;
 
   std::vector<int> bucket_sizes_;
   std::vector<int> cnt_neighbours_;
@@ -92,7 +90,7 @@ public:
   std::vector<float> octree_resolutions_;
 
 private:
-  void ConvertScan(const LidarPointVector & points, double t_beg);
+  void ConvertScan(const LidarPointVector & points);
   void SetMinMaxTime(int bin_idx);
   void ClearBins();
 
@@ -106,8 +104,8 @@ private:
   std::vector<iOctree::Octree> bin_octrees_;
   std::vector<EllipseLioPointCloud> bin_pcs_;
 
-  std::vector<double> bin_min_times_;
-  std::vector<double> bin_max_times_;
+  std::vector<TimeNs> bin_min_times_;
+  std::vector<TimeNs> bin_max_times_;
 
   EllipseLioPointCloudPtr process_pc_;
   EllipseLioPointCloudPtr ellipselio_pc_;

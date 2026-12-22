@@ -17,7 +17,7 @@ except where explicitly noted.
 - Files derived from it in this repository:
   - `third_party/ellipse_lio_core/include/ellipse_lio_core/CommonLib.h` and
     `CommonPcl.h` (ported from `include/common_lib.h`/`common_pcl.h`): `rclcpp::Time`
-    fields replaced by `double` seconds; ROS-parameter-array conversion helpers
+    fields replaced by integer nanoseconds; ROS-parameter-array conversion helpers
     (`Vec3dFromArray`/`QuaterniondFromArray`/`Mat3dFromArray`) dropped (this port
     receives already-parsed Eigen types); the vendor-specific PCL point types
     (`LivoxPoint`, `VelodynePoint`, `OusterPoint`, `HesaiPoint`, `GazeboPoint`,
@@ -28,7 +28,7 @@ except where explicitly noted.
   - `third_party/ellipse_lio_core/include/ellipse_lio_core/ImuProcess.h` and
     `src/ImuProcess.cpp` (ported from `include/imu_processing.h` /
     `src/imu_processing.cpp`): `sensor_msgs::msg::Imu` -> plain `ImuSample`;
-    `rclcpp::Time` -> `double`; the ROS subscription/callback-group machinery replaced
+    `rclcpp::Time` -> integer nanoseconds; the ROS subscription/callback-group machinery replaced
     by a public `feedImu()` entry point; `RCLCPP_*` logging replaced by an optional
     `LogFn` sink; the camera-colorization path (`GetMatchingImages`/`ColorisePoint`,
     the `cams` parameter of `UndistortPointCloud`) removed together with camera
@@ -47,9 +47,15 @@ except where explicitly noted.
     so there is no raw `PointCloud2` to parse. The Hesai decoding path is preserved in spirit:
     upstream's `SetPoint(HesaiPoint, ...)` used the point's own absolute timestamp
     field, ignoring the message-header-based time entirely, which is exactly what
-    `feedScan()`'s `t_beg + t_offset_sec` reconstructs. **The range-binning and
+    `LidarPoint::t` holds. **The range-binning and
     per-bin octree-indexing logic (the adaptive-filtering contribution this method is
-    being studied for) is unchanged.**
+    being studied for) is unchanged.** Points are put into their range bins serially, in
+    scan order: upstream does it from several threads, and that order decides which points
+    the octree filter keeps. The most points read from a scan (`kMaxScanPoints`) is 262144
+    instead of 200000, which cuts the last channels of a full 128x2048 scan. For the sensors
+    whose drivers give times relative to the message (Ouster, Velodyne), upstream delays a
+    scan whose stamp is earlier than the last point of the previous one until they no longer
+    overlap; this port keeps the measured times.
   - `third_party/ellipse_lio_core/include/ellipse_lio_core/EllipseLioCore.h` and
     `src/EllipseLioCore.cpp` (ported from `include/map_processing.h` /
     `src/map_processing.cpp`): `MappingNode` (an `rclcpp::Node`) replaced by a
@@ -75,6 +81,19 @@ except where explicitly noted.
     `centroid_mean`). The registration looks up the position 100 entries back in
     `vel_poses_` with a signed index, clamped at 0; upstream subtracts 100 from the
     unsigned size, which wraps around while fewer than 100 positions exist.
+    Three more differences, none of them in the math:
+    (1) with `iekf_wall_clock_limit: false`, an option of this port, the iterated update has
+    no time budget, see `README.md`;
+    (2) where upstream numbers its results as the threads finish (the points of each range
+    bin, the matched points of `TensorRegistration()`, the new neighbors in
+    `TensorVotePass1()`, the split of a scan at the last IMU sample), this port keeps the scan
+    order, which is upstream's own order with one thread. The output of the port does not
+    depend on the number of threads, and equals that of upstream with one thread (see
+    "Equivalence with upstream" below);
+    (3) the work arrays grow when a scan merged with the rest of the previous one exceeds
+    the 30000 points upstream allocates, and the port stops, with an error, when its map
+    reaches the capacity upstream allocates (10 million points), where upstream ends the
+    process.
     **The tensor-voting map construction (`ComputeTensorVote`, `ComputeTensorEigen`,
     `TensorVotePass1`/`TensorVotePass2`) and the point-to-ellipsoid measurement model
     (`TensorRegistration`, ported as `hShareModel`) are transcribed as closely to
@@ -84,6 +103,24 @@ except where explicitly noted.
   not vendored at all, and every reference to `CamProcessVec`/`InitCamProcess()`/the
   `cameras.*` parameters/the colorization branch of `SyncRawCloudWithImu()`'s ancestor
   was removed. This drops the `cv_bridge`, `image_transport` and OpenCV dependencies.
+
+### Equivalence with upstream
+
+Checked by compiling upstream's sources at the pinned commit, unmodified, with the flags of
+its Release build (`-O3 -DNDEBUG`), and driving its own callbacks (`ImuCallback()`,
+`LidarCallback()`, `TimerCallback()`) from a recording of the Oxford Spires dataset. With the
+same input and extrinsic values, one thread, and upstream's clock held still so that its time
+budget never runs out, the 4000 poses of a 403 s sequence are identical in both to the last
+printed digit (1e-6 m, 1e-8 in the quaternion). The port gives the same with 1 and 4 threads.
+Two differences in the treatment of the input do not show there: the recording has no missing
+returns (the module's adapters drop them, where upstream keeps them as points at the sensor
+if the minimum range is 0), and upstream's shift of overlapping scans (see above) does not
+apply to this sensor, whose points carry absolute times.
+
+With several threads upstream's output changes from run to run. The algorithm amplifies such
+differences: a rounding error can become centimeters within a few scans, and on sequences
+with a marginal registration two runs can end apart by far more. The port gives one of those
+outcomes, always the same.
 
 ## i-Octree
 
@@ -124,13 +161,3 @@ except where explicitly noted.
 EllipseLIO is MIT-licensed, i-Octree is MIT-licensed, and the vendored IKFoM files carry
 BSD-3-Clause headers. MIT and BSD-3 are both permissive licenses compatible with
 combination into a GPL-3.0-only work (this repository's own license).
-
-## Known issue
-
-See `README.md`'s "Known issue: divergence on Oxford Spires" section: this port
-diverges early on both Oxford Spires validation sequences tried. The algorithm logic
-was transcribed as faithfully as the ROS-type removal allows (see the file-by-file
-notes above), and a divergence-hunting session did not conclusively identify a root
-cause. This is recorded here because it
-bears on how much weight to put on this port when comparing EllipseLIO's true published
-behavior against this wrapper's output.

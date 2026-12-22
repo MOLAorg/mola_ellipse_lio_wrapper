@@ -43,7 +43,7 @@ public:
   explicit EllipseLioCore(const Config & cfg, LogFn log = {});
 
   void addImu(const ImuSample & s);
-  void addLidarScan(const LidarPointVector & points, double t_beg, double t_end);
+  void addLidarScan(const LidarPointVector & points);
 
   std::vector<OdometryOutput> drainReady();
 
@@ -57,6 +57,9 @@ public:
   void hShareModel(state_ikfom & s, esekfom::dyn_share_datastruct<double> & ekfom_data);
 
 private:
+  /// Sizes the work arrays that hold one entry per scan point.
+  void allocateScanBuffers(int numPoints);
+
   bool SyncPackages();
   void SyncRawCloudWithImu();
 
@@ -70,6 +73,9 @@ private:
   void ComputeRamUsage();
   void ComputeCpuUsage();
 
+  /// False if adding the current scan might exceed the capacity of the map.
+  bool mapHasRoomForScan();
+
   /// Runs one full processing cycle if SyncPackages() reports new
   /// synchronized data, pushing an OdometryOutput to ready_outputs_.
   void tryProcess();
@@ -82,6 +88,7 @@ private:
   double mean_imu_time_ = 0, mean_state_time_ = 0, mean_map_time_ = 0, mean_total_time_ = 0;
 
   int map_counter_ = 0;
+  bool map_is_full_ = false;
   int old_map_size_ = 0, new_map_size_ = 0, last_map_size_ = 0;
 
   double start_time_ = 0;
@@ -113,6 +120,7 @@ private:
   Eigen::MatrixXd ekfom_data_h_x_r_;
   Eigen::ArrayXd ekfom_data_h_v_;
   Eigen::MatrixXd ekfom_data_h_x_v_;
+  std::vector<char> matched_;  //!< per scan point: has a match in this iteration
 
   std::vector<float> traj_dist_;
   std::vector<Eigen::Vector3f> vel_poses_;
@@ -158,11 +166,11 @@ private:
   IkfomSPtr kf_{new Ikfom()};
   KfState kf_state_;
 
-  double imu_start_time_ = 0, imu_end_time_ = 0;
-  double raw_start_time_ = 0, raw_end_time_ = 0;
-  double scan_start_time_ = 0, scan_end_time_ = 0;
-  double buffer_start_time_ = 0, buffer_end_time_ = 0;
-  double last_imu_time_ = 0;
+  TimeNs imu_start_time_ = 0, imu_end_time_ = 0;
+  TimeNs raw_start_time_ = 0, raw_end_time_ = 0;
+  TimeNs scan_start_time_ = 0, scan_end_time_ = 0;
+  TimeNs buffer_start_time_ = 0, buffer_end_time_ = 0;
+  TimeNs last_imu_time_ = 0;
 
   double imu_time_offset_ = 0, lid_time_offset_ = 0;
 

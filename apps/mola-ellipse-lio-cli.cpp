@@ -66,6 +66,14 @@
 #include <mola_input_rosbag2/Rosbag2Dataset.h>
 #endif
 
+#if defined(HAVE_MOLA_INPUT_ROSBAG1)
+#include <mola_input_rosbag1/Rosbag1Dataset.h>
+#endif
+
+#if defined(HAVE_MOLA_INPUT_KITTI)
+#include <mola_input_kitti_dataset/KittiOdometryDataset.h>
+#endif
+
 namespace
 {
 
@@ -96,8 +104,19 @@ struct Cli
 #if defined(HAVE_MOLA_INPUT_ROSBAG2)
   std::string argRosbag2{"dataset.mcap"};
   bool argRosbag2_set{false};
+#endif
+
+#if defined(HAVE_MOLA_INPUT_ROSBAG1)
+  std::string argRosbag1{"dataset.bag"};
+  bool argRosbag1_set{false};
+#endif
+
   std::string arg_lidarTopic{"/lidar"};
   std::string arg_imuTopic{"/imu"};
+
+#if defined(HAVE_MOLA_INPUT_KITTI)
+  std::string argKittiSeq{"00"};
+  bool argKittiSeq_set{false};
 #endif
 
   bool arg_syntheticImu{false};
@@ -114,6 +133,12 @@ struct Cli
 #endif
 #if defined(HAVE_MOLA_INPUT_ROSBAG2)
   CLI::Option * optRosbag2{nullptr};
+#endif
+#if defined(HAVE_MOLA_INPUT_ROSBAG1)
+  CLI::Option * optRosbag1{nullptr};
+#endif
+#if defined(HAVE_MOLA_INPUT_KITTI)
+  CLI::Option * optKittiSeq{nullptr};
 #endif
 
   Cli()
@@ -147,10 +172,24 @@ struct Cli
 #if defined(HAVE_MOLA_INPUT_ROSBAG2)
     optRosbag2 = cmd.add_option(
       "--input-rosbag2", argRosbag2,
-      "INPUT DATASET: rosbag2. Input dataset in rosbag2 format (*.mcap)");
+      "INPUT DATASET: rosbag2. Input dataset in rosbag2 format (comma-separated parts)");
+#endif
+
+#if defined(HAVE_MOLA_INPUT_ROSBAG1)
+    optRosbag1 = cmd.add_option(
+      "--input-rosbag1", argRosbag1,
+      "INPUT DATASET: rosbag1. Input dataset in ROS 1 bag format (comma-separated bags)");
+#endif
+
     cmd.add_option(
-      "--lidar-topic", arg_lidarTopic, "Only for rosbag2 input: the LiDAR point cloud topic name.");
-    cmd.add_option("--imu-topic", arg_imuTopic, "Only for rosbag2 input: the IMU topic name.");
+      "--lidar-topic", arg_lidarTopic, "Only for rosbag input: the LiDAR point cloud topic name.");
+    cmd.add_option("--imu-topic", arg_imuTopic, "Only for rosbag input: the IMU topic name.");
+
+#if defined(HAVE_MOLA_INPUT_KITTI)
+    optKittiSeq = cmd.add_option(
+      "--input-kitti-seq", argKittiSeq,
+      "INPUT DATASET: KITTI odometry sequence 00|01|... (from $KITTI_BASE_DIR); always gets a "
+      "synthetic IMU");
 #endif
 
     cmd.add_flag(
@@ -175,6 +214,12 @@ struct Cli
 #endif
 #if defined(HAVE_MOLA_INPUT_ROSBAG2)
     argRosbag2_set = (optRosbag2->count() > 0);
+#endif
+#if defined(HAVE_MOLA_INPUT_ROSBAG1)
+    argRosbag1_set = (optRosbag1->count() > 0);
+#endif
+#if defined(HAVE_MOLA_INPUT_KITTI)
+    argKittiSeq_set = (optKittiSeq->count() > 0);
 #endif
   }
 };  // end struct "Cli"
@@ -222,36 +267,43 @@ std::shared_ptr<mola::OfflineDatasetSource> dataset_from_rawlog(
 }
 #endif
 
-#if defined(HAVE_MOLA_INPUT_ROSBAG2)
-std::shared_ptr<mola::OfflineDatasetSource> dataset_from_rosbag2(
-  Cli & cli, const std::string & rosbag2file, const mrpt::system::VerbosityLevel logLevel)
+/// A YAML single-quoted scalar.
+std::string yamlQuoted(const std::string & s)
 {
-  auto o = std::make_shared<mola::Rosbag2Dataset>();
-  o->setMinLoggingLevel(logLevel);
-
-  // A comma-separated value becomes a YAML sequence, so that a sequence split
-  // across several bag directories (e.g. Oxford Spires keble-college-04, whose
-  // two parts share a base timestamp and are two halves of one continuous
-  // recording) can be replayed as the single sequence it is. Rosbag2Dataset
-  // accepts either a scalar or a sequence for 'rosbag_filename'.
-  std::string bagsYaml;
-  {
-    std::vector<std::string> parts;
-    mrpt::system::tokenize(rosbag2file, ",", parts);
-    ASSERT_(!parts.empty());
-    if (parts.size() == 1) {
-      bagsYaml = "'" + mrpt::system::trim(parts[0]) + "'";
-    } else {
-      for (const auto & p : parts) {
-        bagsYaml += "\n        - '" + mrpt::system::trim(p) + "'";
-      }
+  std::string out = "'";
+  for (const char c : s) {
+    out += c;
+    if (c == '\'') {
+      out += c;  // a quote is escaped by doubling it
     }
   }
+  return out + "'";
+}
 
-  // Fixed sensor poses (env vars), for bags with no /tf or /tf_static (e.g.
-  // Oxford Spires): same env var names as mola-lidar-odometry-cli's own
-  // dataset_from_rosbag2(), so the same override snippet works for both.
-  const auto cfg = mola::Yaml::FromText(mola::parse_yaml(mrpt::format(
+/// Turns "a,b,c" into a YAML scalar or sequence: a recording split across
+/// several bags is replayed as the single sequence it is.
+std::string bagsAsYaml(const std::string & commaSeparated)
+{
+  std::vector<std::string> parts;
+  mrpt::system::tokenize(commaSeparated, ",", parts);
+  ASSERT_(!parts.empty());
+  if (parts.size() == 1) {
+    return yamlQuoted(mrpt::system::trim(parts[0]));
+  }
+  std::string out;
+  for (const auto & p : parts) {
+    out += "\n        - " + yamlQuoted(mrpt::system::trim(p));
+  }
+  return out;
+}
+
+/// The parameters of a ROS bag dataset source. The fixed sensor poses (env
+/// vars), for bags with no /tf or /tf_static, have the same names as in
+/// mola-lidar-odometry-cli and the other LIO wrappers, so the same dataset
+/// profiles work for all of them.
+mola::Yaml rosbagConfig(const Cli & cli, const std::string & commaSeparatedBags)
+{
+  return mola::Yaml::FromText(mola::parse_yaml(mrpt::format(
     R""""(
     params:
       rosbag_filename: %s
@@ -268,9 +320,27 @@ std::shared_ptr<mola::OfflineDatasetSource> dataset_from_rosbag2(
           fixed_sensor_pose: "${IMU_POSE_X|0} ${IMU_POSE_Y|0} ${IMU_POSE_Z|0} ${IMU_POSE_YAW|0} ${IMU_POSE_PITCH|0} ${IMU_POSE_ROLL|0}"
           use_fixed_sensor_pose: ${MOLA_USE_FIXED_IMU_POSE|false}
 )"""",
-    bagsYaml.c_str(), cli.arg_lidarTopic.c_str(), cli.arg_imuTopic.c_str())));
+    bagsAsYaml(commaSeparatedBags).c_str(), cli.arg_lidarTopic.c_str(), cli.arg_imuTopic.c_str())));
+}
 
-  o->initialize(cfg);
+#if defined(HAVE_MOLA_INPUT_ROSBAG2)
+std::shared_ptr<mola::OfflineDatasetSource> dataset_from_rosbag2(
+  const Cli & cli, const mrpt::system::VerbosityLevel logLevel)
+{
+  auto o = std::make_shared<mola::Rosbag2Dataset>();
+  o->setMinLoggingLevel(logLevel);
+  o->initialize(rosbagConfig(cli, cli.argRosbag2));
+  return o;
+}
+#endif
+
+#if defined(HAVE_MOLA_INPUT_ROSBAG1)
+std::shared_ptr<mola::OfflineDatasetSource> dataset_from_rosbag1(
+  const Cli & cli, const mrpt::system::VerbosityLevel logLevel)
+{
+  auto o = std::make_shared<mola::Rosbag1Dataset>();
+  o->setMinLoggingLevel(logLevel);
+  o->initialize(rosbagConfig(cli, cli.argRosbag1));
   return o;
 }
 #endif
@@ -347,6 +417,34 @@ private:
   std::shared_ptr<mola::OfflineDatasetSource> inner_;
 };
 
+#if defined(HAVE_MOLA_INPUT_KITTI)
+std::shared_ptr<mola::OfflineDatasetSource> dataset_from_kitti(
+  const std::string & kittiSeqNumber, const mrpt::system::VerbosityLevel logLevel)
+{
+  auto o = std::make_shared<mola::KittiOdometryDataset>();
+  o->setMinLoggingLevel(logLevel);
+
+  const auto cfg = mola::Yaml::FromText(mola::parse_yaml(mrpt::format(
+    R""""(
+    params:
+      base_dir: ${KITTI_BASE_DIR}
+      sequence: '%s'
+      time_warp_scale: 1.0
+      clouds_as_organized_points: false
+      publish_lidar: true
+      publish_image_0: false
+      publish_image_1: false
+      publish_image_2: false
+      publish_image_3: false
+      publish_ground_truth: true
+)"""",
+    kittiSeqNumber.c_str())));
+
+  o->initialize(cfg);
+  return std::make_shared<WithSyntheticImu>(o);
+}
+#endif
+
 void mola_signal_handler(int s)
 {
   std::cerr << "Caught signal " << s << ". Shutting down...\n";
@@ -394,7 +492,17 @@ int main_odometry(Cli & cli)
 #endif
 #if defined(HAVE_MOLA_INPUT_ROSBAG2)
     if (cli.argRosbag2_set) {
-    dataset = dataset_from_rosbag2(cli, cli.argRosbag2, logLevel);
+    dataset = dataset_from_rosbag2(cli, logLevel);
+  } else
+#endif
+#if defined(HAVE_MOLA_INPUT_ROSBAG1)
+    if (cli.argRosbag1_set) {
+    dataset = dataset_from_rosbag1(cli, logLevel);
+  } else
+#endif
+#if defined(HAVE_MOLA_INPUT_KITTI)
+    if (cli.argKittiSeq_set) {
+    dataset = dataset_from_kitti(cli.argKittiSeq, logLevel);
   } else
 #endif
   {
@@ -402,7 +510,7 @@ int main_odometry(Cli & cli)
   }
   ASSERT_(dataset);
 
-  if (cli.arg_syntheticImu) {
+  if (cli.arg_syntheticImu && !std::dynamic_pointer_cast<WithSyntheticImu>(dataset)) {
     dataset = std::make_shared<WithSyntheticImu>(dataset);
   }
 

@@ -57,9 +57,10 @@ except where explicitly noted.
     whose drivers give times relative to the message (Ouster, Velodyne), upstream delays a
     scan whose stamp is earlier than the last point of the previous one until they no longer
     overlap; this port keeps the measured times. Together with the missing returns, which
-    upstream reads as points at the origin of the sensor, this can change the result: if a
-    missing return carries a time seconds after the sweep, as in some recordings, upstream
-    delays all the later scans by that much. Without missing returns the delay stays below the
+    upstream reads as points at the origin of the sensor when the minimum range is 0, this can
+    change the result: if a missing return carries a time seconds after the sweep, as in some
+    recordings, upstream delays the scans that follow it by about that much. Without missing
+    returns the delay stays below the
     overlap of two scans (up to 31 ms in the recordings tried).
   - `third_party/ellipse_lio_core/include/ellipse_lio_core/EllipseLioCore.h` and
     `src/EllipseLioCore.cpp` (ported from `include/map_processing.h` /

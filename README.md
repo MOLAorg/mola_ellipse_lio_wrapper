@@ -159,10 +159,11 @@ Two extra, env-gated, zero-cost-when-off debug dumps (`third_party/ellipse_lio_c
   when it is not the actual rate of the recording.
 - **Map size.** The map is never trimmed. At the 10 million points upstream allocates, the
   port stops processing scans, and the trajectory ends there.
-- **Dense scans.** As upstream, the first 200000 entries of a scan are read, and one range
-  bin of a scan must fill fewer than 20000 non-empty leaves of its octree. From there on the
-  process ends with "Octant overflow max", as upstream's does. It happened with clouds of about 245000 points
-  inside parking garages.
+- **Dense scans.** As upstream, the first 200000 entries of a scan are read. The sizes
+  upstream reserves for one scan are larger here: a range bin can hold a whole scan (upstream
+  ends with "Octant overflow max" at 20000 leaves of its octree, which happened with clouds of
+  about 245000 points inside parking garages), and the arrays of a merged scan grow when full
+  (30000 points in upstream).
 - **Time stamps.** Where a scan is split depends on whether an IMU sample comes just before or
   just after its last point. If both sensors share a clock, a rounding of 100 ns in the stamps
   can change that, and with it the result.

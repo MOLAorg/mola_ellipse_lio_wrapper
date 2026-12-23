@@ -53,7 +53,9 @@ except where explicitly noted.
     scan order: upstream does it from several threads, and that order decides which points
     the octree filter keeps. As upstream, only the first 200000 entries of a scan's message
     are read (`kMaxScanPoints`), which cuts the last channels of a full 128x2048 scan; the
-    adapter makes the cut, before it drops the missing returns. For the sensors
+    adapter makes the cut, before it drops the missing returns. The octree of a range bin
+    has room for a whole scan instead of upstream's 20000 leaves, which ended the process
+    with some dense scans; the output for the scans that fit in both is the same. For the sensors
     whose drivers give times relative to the message (Ouster, Velodyne), upstream delays a
     scan whose stamp is earlier than the last point of the previous one until they no longer
     overlap; this port keeps the measured times. Together with the missing returns, which

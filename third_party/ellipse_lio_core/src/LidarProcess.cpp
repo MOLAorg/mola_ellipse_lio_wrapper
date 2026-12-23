@@ -74,7 +74,9 @@ LidarProcess::LidarProcess(LidarParams params, float map_resolution, LogFn log)
     bin_pcs_i_(i) = i;
     bin_pcs_[i].reserve(kMaxScanPoints);
     bin_octrees_[i].SetMaxNewPoints(kMaxScanPoints);
-    bin_octrees_[i].SetMaxOctants(static_cast<int>(0.1 * kMaxScanPoints));
+    // Room for a whole scan in one range bin: upstream's tenth of it overflows
+    // with dense scans in confined places.
+    bin_octrees_[i].SetMaxOctants(kMaxScanPoints + 1);
   }
 }
 

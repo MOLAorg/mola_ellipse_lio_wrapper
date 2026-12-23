@@ -17,6 +17,10 @@ namespace ellipse_lio_core
 /// Standard gravity, m/s^2 (same constant EllipseLIO / Fast-LIO2 use).
 inline constexpr double G_m_s2 = 9.80665;
 
+/// Entries read from the message of one scan, missing returns included; the
+/// rest is dropped. A full 128x2048 scan (262144) loses its last channels.
+inline constexpr int kMaxScanPoints = 200000;
+
 /// Absolute time, nanoseconds since the UNIX epoch, as upstream's
 /// `rclcpp::Time`: a double cannot hold it (it resolves about 0.2 us today).
 using TimeNs = int64_t;

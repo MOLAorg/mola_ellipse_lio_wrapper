@@ -27,9 +27,7 @@ inline constexpr double kMinSearchRes = 0.1;
 inline constexpr double kMaxSearchRes = 1.0;
 inline constexpr int kMinProcPoints = 1000;
 inline constexpr int kMaxProcPoints = 30000;
-/// Points read from one scan; the rest is dropped. Upstream: 200000, which cuts
-/// the last channels of a full 128x2048 scan, the size it is raised to here.
-inline constexpr int kMaxScanPoints = 262144;
+using ellipse_lio_core::kMaxScanPoints;
 inline constexpr int kMaxMapPoints = 10000000;
 /// @}
 

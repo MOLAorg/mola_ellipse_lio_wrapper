@@ -51,8 +51,9 @@ except where explicitly noted.
     per-bin octree-indexing logic (the adaptive-filtering contribution this method is
     being studied for) is unchanged.** Points are put into their range bins serially, in
     scan order: upstream does it from several threads, and that order decides which points
-    the octree filter keeps. The most points read from a scan (`kMaxScanPoints`) is 262144
-    instead of 200000, which cuts the last channels of a full 128x2048 scan. For the sensors
+    the octree filter keeps. As upstream, only the first 200000 entries of a scan's message
+    are read (`kMaxScanPoints`), which cuts the last channels of a full 128x2048 scan; the
+    adapter makes the cut, before it drops the missing returns. For the sensors
     whose drivers give times relative to the message (Ouster, Velodyne), upstream delays a
     scan whose stamp is earlier than the last point of the previous one until they no longer
     overlap; this port keeps the measured times.
@@ -91,7 +92,8 @@ except where explicitly noted.
     depend on the number of threads, and equals that of upstream with one thread (see
     "Equivalence with upstream" below);
     (3) the work arrays grow when a scan merged with the rest of the previous one exceeds
-    the 30000 points upstream allocates, and the port stops, with an error, when its map
+    the 30000 points upstream allocates, or when a scan touches more than the 200000 map
+    points of upstream's arrays, and the port stops, with an error, when its map
     reaches the capacity upstream allocates (10 million points), where upstream ends the
     process.
     **The tensor-voting map construction (`ComputeTensorVote`, `ComputeTensorEigen`,

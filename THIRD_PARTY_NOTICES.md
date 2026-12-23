@@ -100,9 +100,10 @@ except where explicitly noted.
     "Equivalence with upstream" below);
     (3) the work arrays grow when a scan merged with the rest of the previous one exceeds
     the 30000 points upstream allocates, or when a scan touches more than the 200000 map
-    points of upstream's arrays, and the port stops, with an error, when its map
-    reaches the capacity upstream allocates (10 million points), where upstream ends the
-    process.
+    points of upstream's arrays, and the map has room for 40 million points instead of 10
+    million. When it is full the port stops, with an error, where upstream ends the process.
+    For maps over 16.7 million points, the octree (`third_party/ioctree/ioctree.h`) keeps the
+    index of each point as an integer, and not as the value of a float.
     **The tensor-voting map construction (`ComputeTensorVote`, `ComputeTensorEigen`,
     `TensorVotePass1`/`TensorVotePass2`) and the point-to-ellipsoid measurement model
     (`TensorRegistration`, ported as `hShareModel`) are transcribed as closely to
@@ -139,7 +140,9 @@ outcomes, always the same.
 - License: **MIT** (per the license text embedded at the top of `ioctree.h`; no
   separate `LICENSE` file is bundled with this single-header copy).
 - Copyright (c) 2023 Jun Zhu, Tsinghua University.
-- Vendored at `third_party/ioctree/ioctree.h`, **unmodified**.
+- Vendored at `third_party/ioctree/ioctree.h`. One change: the index of each point, kept in
+  its fourth component, is stored as the bits of an integer (`SetPointIndex()`,
+  `GetPointIndex()`), since a float is only exact up to 16.7 million.
 
 ## IKFoM (Iterated Kalman Filter on Manifolds) toolkit
 

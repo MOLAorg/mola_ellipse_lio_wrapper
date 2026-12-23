@@ -28,7 +28,7 @@ inline constexpr double kMaxSearchRes = 1.0;
 inline constexpr int kMinProcPoints = 1000;
 inline constexpr int kMaxProcPoints = 30000;
 using ellipse_lio_core::kMaxScanPoints;
-inline constexpr int kMaxMapPoints = 10000000;
+inline constexpr int kMaxMapPoints = 40000000;
 /// @}
 
 using V3D = Eigen::Vector3d;

@@ -66,7 +66,7 @@ EllipseLioCore::EllipseLioCore(const Config & cfg, LogFn log) : cfg_(cfg), log_(
 
   updated_pt_ = std::vector<std::atomic<int>>(kMaxMapPoints);
   new_neighbours_map_idx_ = std::vector<int>(kMaxScanPoints);
-  new_neighbours_size_ = std::vector<std::atomic<int>>(kMaxScanPoints);
+  new_neighbours_size_ = std::vector<int>(kMaxScanPoints);
   new_neighbours_ = std::vector<std::vector<int>>(kMaxScanPoints, std::vector<int>(kMaxNeighbours));
 
   kf_->init_dyn_share(
@@ -492,6 +492,13 @@ void EllipseLioCore::TensorVotePass1(
 
       if (!(updated_pt_[map_j]++)) {
         update_idx_[map_j] = new_neighbours_idx++;
+        // Upstream does not check the size of these arrays:
+        if (update_idx_[map_j] >= static_cast<int>(new_neighbours_.size())) {
+          const size_t larger = 2 * new_neighbours_.size();
+          new_neighbours_map_idx_.resize(larger);
+          new_neighbours_size_.resize(larger);
+          new_neighbours_.resize(larger, std::vector<int>(kMaxNeighbours));
+        }
         new_neighbours_map_idx_[update_idx_[map_j]] = map_j;
         new_neighbours_size_[update_idx_[map_j]] = 0;
       }

@@ -92,7 +92,8 @@ except where explicitly noted.
     depend on the number of threads, and equals that of upstream with one thread (see
     "Equivalence with upstream" below);
     (3) the work arrays grow when a scan merged with the rest of the previous one exceeds
-    the 30000 points upstream allocates, and the port stops, with an error, when its map
+    the 30000 points upstream allocates, or when a scan touches more than the 200000 map
+    points of upstream's arrays, and the port stops, with an error, when its map
     reaches the capacity upstream allocates (10 million points), where upstream ends the
     process.
     **The tensor-voting map construction (`ComputeTensorVote`, `ComputeTensorEigen`,

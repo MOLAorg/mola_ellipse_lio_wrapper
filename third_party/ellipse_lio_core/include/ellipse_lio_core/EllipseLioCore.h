@@ -144,7 +144,7 @@ private:
   std::vector<int> new_neighbours_map_idx_;
   std::vector<std::atomic<int>> updated_pt_;
   std::vector<std::vector<int>> new_neighbours_;
-  std::vector<std::atomic<int>> new_neighbours_size_;
+  std::vector<int> new_neighbours_size_;
 
   std::vector<int> update_idx_;
   std::vector<int> saliency_idxs_;

@@ -106,3 +106,21 @@ TEST(EllipseLioAdapters, TimesSurviveTheRoundTrip)
   const ellipse_lio_core::TimeNs t = INT64_C(1710406748123456700);
   EXPECT_EQ(toNanoseconds(fromNanoseconds(t)), t);
 }
+
+TEST(EllipseLioAdapters, OnlyTheFirstEntriesOfALargeScanAreRead)
+{
+  // Two entries more than are read; the first one is a missing return:
+  auto pc = mrpt::maps::CGenericPointsMap::Create();
+  pc->insertPointFast(0.0f, 0.0f, 0.0f);
+  for (int i = 1; i < ellipse_lio_core::kMaxScanPoints + 2; i++) {
+    pc->insertPointFast(static_cast<float>(i), 1.0f, 0.0f);
+  }
+  mrpt::obs::CObservationPointCloud obs;
+  obs.timestamp = mrpt::Clock::fromDouble(kObsTime);
+  obs.pointcloud = pc;
+
+  const auto pts = toEllipseLioCloud(obs, CloudTimeParams());
+
+  ASSERT_EQ(pts.size(), static_cast<size_t>(ellipse_lio_core::kMaxScanPoints - 1));
+  EXPECT_EQ(pts.back().x, static_cast<float>(ellipse_lio_core::kMaxScanPoints - 1));
+}

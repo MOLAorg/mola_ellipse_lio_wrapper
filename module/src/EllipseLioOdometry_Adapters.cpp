@@ -76,6 +76,9 @@ mrpt::Clock::time_point fromNanoseconds(TimeNs ns)
  * outside the sweep, and with a zero minimum range they would enter the map as
  * points at the sensor's origin.
  *
+ * Only the first `kMaxScanPoints` entries of the cloud are read, as upstream
+ * does. Missing returns count, so the cut is made here, before dropping them.
+ *
  * Unlike the Fast-LIO2 adapter, no minimum-range cut is applied here:
  * EllipseLIO's own `LidarProcess` performs `min_range`/`max_range`
  * filtering internally (see ellipse_lio_core/LidarProcess.cpp), so cutting
@@ -97,6 +100,7 @@ LidarPointVector toEllipseLioCloud(
   const auto & ys = pts->getPointsBufferRef_y();
   const auto & zs = pts->getPointsBufferRef_z();
   const auto n = xs.size();
+  const auto nRead = std::min(n, static_cast<size_t>(ellipse_lio_core::kMaxScanPoints));
 
   const auto * is =
     pts->getPointsBufferRef_float_field(mrpt::maps::CPointsMap::POINT_FIELD_INTENSITY);
@@ -104,8 +108,8 @@ LidarPointVector toEllipseLioCloud(
     pts->getPointsBufferRef_float_field(mrpt::maps::CPointsMap::POINT_FIELD_TIMESTAMP);
   const bool hasPointTimes = ts != nullptr && ts->size() == n;
 
-  out.reserve(n);
-  for (size_t i = 0; i < n; i++) {
+  out.reserve(nRead);
+  for (size_t i = 0; i < nRead; i++) {
     if (!isValidReturn(xs[i], ys[i], zs[i])) {
       continue;
     }

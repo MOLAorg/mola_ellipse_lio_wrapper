@@ -157,8 +157,9 @@ Two extra, env-gated, zero-cost-when-off debug dumps (`third_party/ellipse_lio_c
 - **IMU rate.** `imu_rate` also sets the number of samples that the start-up average of
   gravity and gyroscope bias takes (as many as one second at that rate), so it matters even
   when it is not the actual rate of the recording.
-- **Map size.** The map is never trimmed. At the 10 million points upstream allocates, the
-  port stops processing scans, and the trajectory ends there.
+- **Map size.** The map is never trimmed. The port has room for 40 million points instead of
+  upstream's 10 million (about 0.6 GB of memory per million points in use). Beyond that it
+  stops processing scans, and the trajectory ends there.
 - **Dense scans.** As upstream, the first 200000 entries of a scan are read. The sizes
   upstream reserves for one scan are larger here: a range bin can hold a whole scan (upstream
   ends with "Octant overflow max" at 20000 leaves of its octree, which happened with clouds of

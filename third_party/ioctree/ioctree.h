@@ -39,6 +39,18 @@ namespace iOctree {
 inline constexpr int kDim = 4;
 inline constexpr int kMaxBucket = 6;
 
+// The fourth component of each stored point holds the bits of its integer index.
+// Its value as a float would only be exact up to 2^24, i.e. 16.7 million points.
+inline void SetPointIndex(float* point, int index) {
+  static_assert(sizeof(int) == sizeof(float));
+  std::memcpy(point + 3, &index, sizeof(int));
+}
+inline int GetPointIndex(const float* point) {
+  int index;
+  std::memcpy(&index, point + 3, sizeof(int));
+  return index;
+}
+
 struct DistanceIndex {
   float dist_;
   float* index_;
@@ -252,7 +264,7 @@ class Octree {
       cloud_ptr[0] = x;
       cloud_ptr[1] = y;
       cloud_ptr[2] = z;
-      cloud_ptr[3] = -(filter_idxs[i] + 1);
+      SetPointIndex(cloud_ptr, -(filter_idxs[i] + 1));
       points[cloud_index] = cloud_ptr;
       if (cloud_index == 0) {
         min[0] = max[0] = x;
@@ -336,7 +348,7 @@ class Octree {
       cloud_ptr[0] = x;
       cloud_ptr[1] = y;
       cloud_ptr[2] = z;
-      cloud_ptr[3] = -(static_cast<int>(i) + 1);
+      SetPointIndex(cloud_ptr, -(static_cast<int>(i) + 1));
       points[cloud_index] = cloud_ptr;
       if (cloud_index == 0) {
         min[0] = max[0] = x;
@@ -422,7 +434,7 @@ class Octree {
       cloud_ptr[0] = x;
       cloud_ptr[1] = y;
       cloud_ptr[2] = z;
-      cloud_ptr[3] = -(filter_idxs[i] + 1);
+      SetPointIndex(cloud_ptr, -(filter_idxs[i] + 1));
       points[cloud_index] = cloud_ptr;
       if (cloud_index == 0) {
         min[0] = max[0] = x;
@@ -553,7 +565,7 @@ class Octree {
       cloud_ptr[0] = x;
       cloud_ptr[1] = y;
       cloud_ptr[2] = z;
-      cloud_ptr[3] = -(static_cast<int>(i) + 1);
+      SetPointIndex(cloud_ptr, -(static_cast<int>(i) + 1));
       points[cloud_index] = cloud_ptr;
       if (cloud_index == 0) {
         min[0] = max[0] = x;
@@ -672,7 +684,7 @@ class Octree {
     resultIndices.resize(points_ptr.size());
 
     for (size_t i = 0; i < points_ptr.size(); i++) {
-      resultIndices[i] = static_cast<int>(points_ptr[i][3]);
+      resultIndices[i] = GetPointIndex(points_ptr[i]);
     }
   }
 
@@ -691,7 +703,7 @@ class Octree {
     resultIndices.resize(points_ptr.size());
 
     for (size_t i = 0; i < points_ptr.size(); i++) {
-      resultIndices[i] = size_t(points_ptr[i][3]);
+      resultIndices[i] = size_t(GetPointIndex(points_ptr[i]));
     }
   }
 
@@ -757,7 +769,7 @@ class Octree {
       resultMatrix(i, 0) = points_ptr[i][0];
       resultMatrix(i, 1) = points_ptr[i][1];
       resultMatrix(i, 2) = points_ptr[i][2];
-      resultIndices[i] = size_t(points_ptr[i][3]);
+      resultIndices[i] = size_t(GetPointIndex(points_ptr[i]));
     }
   }
 
@@ -805,7 +817,7 @@ class Octree {
     distances.resize(heap.size());
 
     for (int i = 0; i < heap.size(); i++) {
-      resultIndices[i] = size_t(data[i].index_[3]);
+      resultIndices[i] = size_t(GetPointIndex(data[i].index_));
       distances[i] = data[i].dist_;
     }
 
@@ -828,7 +840,7 @@ class Octree {
     distances.resize(heap.size());
 
     for (int i = 0; i < heap.size(); i++) {
-      resultIndices[i] = static_cast<int>(data[i].index_[3]);
+      resultIndices[i] = GetPointIndex(data[i].index_);
       distances[i] = data[i].dist_;
     }
 
@@ -850,7 +862,7 @@ class Octree {
     distances.resize(heap.size());
 
     for (int i = 0; i < heap.size(); i++) {
-      resultIndices[i] = static_cast<int>(data[i].index_[3]);
+      resultIndices[i] = GetPointIndex(data[i].index_);
       distances[i] = data[i].dist_;
     }
 
@@ -873,7 +885,7 @@ class Octree {
     distances.resize(heap.size());
 
     for (int i = 0; i < heap.size(); i++) {
-      resultIndices[i] = static_cast<int>(data[i].index_[3]);
+      resultIndices[i] = GetPointIndex(data[i].index_);
       distances[i] = data[i].dist_;
     }
 
@@ -1015,10 +1027,10 @@ class Octree {
         std::copy(points[i], points[i] + dim,
                   all_points + oct_idx + (i * kDim));
         octant->points[i] = all_points + oct_idx + (i * kDim);
-        if (octant->points[i][3] < 0) {
-          added_idxs.push_back(-(octant->points[i][3] + 1));
-          octant->points[i][3] = last_pts_num++;
-          new_idxs.push_back(octant->points[i][3]);
+        if (GetPointIndex(octant->points[i]) < 0) {
+          added_idxs.push_back(-(GetPointIndex(octant->points[i]) + 1));
+          SetPointIndex(octant->points[i], static_cast<int>(last_pts_num++));
+          new_idxs.push_back(GetPointIndex(octant->points[i]));
         }
       }
     }
@@ -1079,10 +1091,10 @@ class Octree {
           std::copy(octant->points[i], octant->points[i] + dim,
                     all_points + oct_idx + (i * kDim));
           octant->points[i] = all_points + oct_idx + (i * kDim);
-          if (octant->points[i][3] < 0) {
-            added_idxs.push_back(-(octant->points[i][3] + 1));
-            octant->points[i][3] = last_pts_num++;
-            new_idxs.push_back(octant->points[i][3]);
+          if (GetPointIndex(octant->points[i]) < 0) {
+            added_idxs.push_back(-(GetPointIndex(octant->points[i]) + 1));
+            SetPointIndex(octant->points[i], static_cast<int>(last_pts_num++));
+            new_idxs.push_back(GetPointIndex(octant->points[i]));
           }
         }
       }
